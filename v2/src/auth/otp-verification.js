@@ -139,6 +139,40 @@ export async function verifyRegistrationOtp({
     );
   }
 
+  // Determine whether this is a legacy draft or a new
+  // draft protected by a 30-day email claim.
+  const emailClaim = await db.prepare(
+    `SELECT
+       claim_id,
+       email_hash,
+       claim_status,
+       expires_at
+     FROM registration_draft_email_claims
+     WHERE user_id = ?1
+       AND identity_id = ?2
+     ORDER BY created_at DESC
+     LIMIT 1`
+  ).bind(
+    userId,
+    identityId
+  ).first();
+
+  const hasEmailClaim = Boolean(emailClaim);
+
+  if (hasEmailClaim) {
+    if (
+      emailClaim.email_hash !== identityHash ||
+      emailClaim.claim_status !== "ACTIVE" ||
+      !emailClaim.expires_at ||
+      new Date(emailClaim.expires_at).getTime() <= Date.now()
+    ) {
+      throw httpError(
+        "The registration email claim is no longer active or has expired.",
+        409
+      );
+    }
+  }
+
   const existingEmailOwner = await db.prepare(
     `SELECT user_id
      FROM users
@@ -198,21 +232,22 @@ export async function verifyRegistrationOtp({
     );
   }
 
-  // All statements execute in one atomic D1 batch.
+  // All completion statements execute in one atomic D1 batch.
   //
   // 1. Verify the pending email identity.
   // 2. Store the verified email on the user account.
   // 3. Move registration into Admin review.
-  // 4. Convert the draft email claim, if one exists.
+  // 4. Convert the email claim for new drafts.
   // 5. Consume the OTP LAST.
   //
   // Legacy drafts without an email claim remain supported.
+  // If a claim exists, it MUST be converted before OTP consumption.
 
   let results;
 
   try {
     results = await db.batch([
-      // 1. Verify the email identity.
+      // 1. Verify the pending email identity.
       db.prepare(
         `UPDATE user_auth_identities
          SET
@@ -343,8 +378,8 @@ export async function verifyRegistrationOtp({
         destinationHash
       ),
 
-      // 4. Convert the active draft email claim.
-      // No claim row is expected for legacy registrations.
+      // 4. Convert the active email claim.
+      // Legacy registrations without a claim change zero rows.
       db.prepare(
         `UPDATE registration_draft_email_claims
          SET
@@ -354,6 +389,7 @@ export async function verifyRegistrationOtp({
            AND identity_id = ?3
            AND email_hash = ?4
            AND claim_status = 'ACTIVE'
+           AND expires_at > ?1
            AND EXISTS (
              SELECT 1
              FROM user_auth_identities i
@@ -385,7 +421,8 @@ export async function verifyRegistrationOtp({
       ),
 
       // 5. Consume the OTP LAST.
-      // The database trigger validates the completed state.
+      // Existing claims must now be CONVERTED.
+      // No claim row is permitted only for legacy drafts.
       db.prepare(
         `UPDATE auth_otp_requests
          SET consumed_at = ?1
@@ -396,13 +433,35 @@ export async function verifyRegistrationOtp({
            AND destination_hash = ?5
            AND otp_purpose = 'REGISTER'
            AND consumed_at IS NULL
-           AND invalidated_at IS NULL`
+           AND invalidated_at IS NULL
+           AND expires_at > ?1
+           AND attempt_count < max_attempts
+           AND (
+             NOT EXISTS (
+               SELECT 1
+               FROM registration_draft_email_claims c
+               WHERE c.user_id = ?3
+                 AND c.identity_id = ?4
+             )
+             OR EXISTS (
+               SELECT 1
+               FROM registration_draft_email_claims c
+               WHERE c.user_id = ?3
+                 AND c.identity_id = ?4
+                 AND c.email_hash = ?8
+                 AND c.claim_status = 'CONVERTED'
+                 AND c.released_at IS NULL
+             )
+           )`
       ).bind(
         currentTime,
         row.otp_request_id,
         userId,
         identityId,
-        destinationHash
+        destinationHash,
+        identityHash,
+        normalized,
+        identityHash
       )
     ]);
   } catch (error) {
@@ -435,13 +494,15 @@ export async function verifyRegistrationOtp({
   const identityChanges = results?.[0]?.meta?.changes ?? 0;
   const userChanges = results?.[1]?.meta?.changes ?? 0;
   const reviewChanges = results?.[2]?.meta?.changes ?? 0;
+  const claimChanges = results?.[3]?.meta?.changes ?? 0;
   const otpChanges = results?.[4]?.meta?.changes ?? 0;
 
   if (
     identityChanges !== 1 ||
     userChanges !== 1 ||
     reviewChanges !== 1 ||
-    otpChanges !== 1
+    otpChanges !== 1 ||
+    (hasEmailClaim && claimChanges !== 1)
   ) {
     throw httpError(
       "OTP verification or registration update could not be completed. Please check the registration status.",
@@ -451,11 +512,12 @@ export async function verifyRegistrationOtp({
 
   return {
     verified: true,
-    destinationType: 'EMAIL',
+    destinationType: "EMAIL",
     identityId,
-    identityStatus: 'VERIFIED',
+    identityStatus: "VERIFIED",
     emailUpdated: true,
-    registrationStatus: 'PENDING_REVIEW',
-    nextStep: 'SET_PASSWORD'
+    emailClaimStatus: hasEmailClaim ? "CONVERTED" : null,
+    registrationStatus: "PENDING_REVIEW",
+    nextStep: "SET_PASSWORD"
   };
 }
