@@ -1020,7 +1020,9 @@ When an account becomes `DISABLED`:
 When an account becomes `SUSPENDED`:
 
 - Normal operational access is blocked.
-- Active sessions and tokens are handled according to the approved security process.
+- All active sessions and related tokens must be revoked.
+- Only specifically authorized review or appeal endpoints may remain accessible where applicable.
+- No ordinary authenticated or operational access is permitted.
 - The action is audited.
 - Any permitted review or appeal process uses specifically authorized endpoints.
 - Suspension does not delete roles, appointments or historical records.
