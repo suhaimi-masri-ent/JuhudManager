@@ -244,23 +244,16 @@ async function cancelRegistration({
 
   const now = new Date().toISOString();
 
-  const beforeState = {
-    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
-    accountStatus: "DISABLED",
-    activeEmailClaims: eligibility.activeEmailClaimsToRelease,
-    pendingAuthIdentities: eligibility.pendingAuthIdentitiesToRevoke,
-    activeRegistrationOtps: eligibility.activeOtpRequestsToInvalidate,
-    activeRecoveryOtps: eligibility.activeRecoveryOtpsToInvalidate,
-    activeRecoveryGrants: eligibility.activeRecoveryGrantsToInvalidate
-  };
-
+  // D1 batch executes these statements transactionally.
+  // The registration status is changed only after all
+  // outstanding OTPs, grants and claims are resolved.
   const results = await db.batch([
-    // 1. Invalidate ordinary registration OTPs.
+    // 1. Invalidate every active OTP for this user.
+    // Migration 0022 checks all active OTP purposes.
     db.prepare(
       `UPDATE auth_otp_requests
        SET invalidated_at = ?1
        WHERE user_id = ?2
-         AND otp_purpose = 'REGISTER'
          AND consumed_at IS NULL
          AND invalidated_at IS NULL
          AND EXISTS (
@@ -286,7 +279,7 @@ async function cancelRegistration({
          )`
     ).bind(now, userId),
 
-    // 3. Invalidate all outstanding recovery grants.
+    // 3. Invalidate outstanding recovery grants.
     db.prepare(
       `UPDATE registration_recovery_grants
        SET invalidated_at = ?1
@@ -302,7 +295,6 @@ async function cancelRegistration({
     ).bind(now, userId),
 
     // 4. Release the temporary email claim.
-    // The release reason is mandatory for RELEASED claims.
     db.prepare(
       `UPDATE registration_draft_email_claims
        SET
@@ -339,7 +331,7 @@ async function cancelRegistration({
          )`
     ).bind(now, administratorId, reason, userId),
 
-    // 6. Revoke pending authentication identities.
+    // 6. Revoke pending or expired, never-verified email identities.
     db.prepare(
       `UPDATE user_auth_identities
        SET
@@ -358,8 +350,9 @@ async function cancelRegistration({
          )`
     ).bind(now, administratorId, userId),
 
-    // 7. Mark the registration cancelled only after
-    // all outstanding credentials and claims are handled.
+    // 7. Complete cancellation.
+    // Migration 0022 validates the final state and writes
+    // the authoritative audit record through its trigger.
     db.prepare(
       `UPDATE user_registration_reviews
        SET
@@ -399,61 +392,14 @@ async function cancelRegistration({
              AND g.consumed_at IS NULL
              AND g.invalidated_at IS NULL
          )`
-    ).bind(administratorId, now, reason, userId),
-
-    // 8. Preserve an audit record of the completed cancellation.
-    db.prepare(
-      `INSERT INTO audit_logs (
-         audit_id,
-         actor_user_id,
-         action,
-         entity_type,
-         entity_id,
-         before_json,
-         after_json,
-         reason,
-         created_at
-       )
-       SELECT
-         ?1,
-         ?2,
-         'REGISTRATION_CANCELLED',
-         'USER_REGISTRATION',
-         ?3,
-         ?4,
-         ?5,
-         ?6,
-         ?7
-       WHERE EXISTS (
-         SELECT 1
-         FROM user_registration_reviews r
-         WHERE r.user_id = ?3
-           AND r.registration_status = 'CANCELLED'
-           AND r.reviewed_by = ?2
-           AND r.reviewed_at = ?7
-       )`
-    ).bind(
-      crypto.randomUUID(),
-      administratorId,
-      userId,
-      JSON.stringify(beforeState),
-      JSON.stringify({
-        registrationStatus: "CANCELLED",
-        emailClaimReleased: true,
-        outstandingOtpsAndGrantsInvalidated: true,
-        identitiesRevoked: true
-      }),
-      reason,
-      now
-    )
+    ).bind(administratorId, now, reason, userId)
   ]);
 
   const reviewChanges = results?.[6]?.meta?.changes ?? 0;
-  const auditChanges = results?.[7]?.meta?.changes ?? 0;
 
-  if (reviewChanges !== 1 || auditChanges !== 1) {
+  if (reviewChanges !== 1) {
     throw httpError(
-      "Registration cancellation could not be confirmed. No success should be assumed.",
+      "Registration cancellation could not be confirmed.",
       409
     );
   }
@@ -467,7 +413,8 @@ async function cancelRegistration({
     recoveryGrantsInvalidated: results?.[2]?.meta?.changes ?? 0,
     emailClaimsReleased: results?.[3]?.meta?.changes ?? 0,
     identitiesRevoked: results?.[4]?.meta?.changes ?? 0,
-    authenticationIdentitiesRevoked: results?.[5]?.meta?.changes ?? 0
+    authenticationIdentitiesRevoked: results?.[5]?.meta?.changes ?? 0,
+    auditRecordedByDatabaseTrigger: true
   };
 }
 
