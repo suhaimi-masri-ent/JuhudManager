@@ -12,16 +12,12 @@ export async function findClaim(
   return db.prepare(
     `SELECT
        claim_id,
-       user_id,
-       identity_id,
-       email_hash,
        claim_status,
-       claimed_at,
-       expires_at,
-       released_at
+       expires_at
      FROM registration_draft_email_claims
      WHERE user_id = ?1
        AND identity_id = ?2
+     ORDER BY created_at DESC
      LIMIT 1`
   ).bind(userId, identityId).first();
 }
@@ -34,46 +30,24 @@ export async function ensureEmailClaim({
   retentionStartedAt,
   draftExpiresAt
 }) {
-  const nowIso = new Date().toISOString();
-
-  const existing = await db.prepare(
-    `SELECT
-       claim_id,
-       user_id,
-       identity_id,
-       email_hash,
-       claim_status,
-       expires_at
-     FROM registration_draft_email_claims
-     WHERE email_hash = ?1
-       AND claim_status = 'ACTIVE'
-     LIMIT 1`
-  ).bind(emailHash).first();
+  const existing = await findClaim(
+    db,
+    userId,
+    identityId
+  );
 
   if (existing) {
-    const belongsToSameDraft =
-      existing.user_id === userId &&
-      existing.identity_id === identityId;
-
-    const isActive =
-      !existing.expires_at ||
-      existing.expires_at > nowIso;
-
-    if (belongsToSameDraft && isActive) {
-      return existing;
-    }
-
-    if (!isActive) {
+    if (
+      existing.claim_status !== "ACTIVE" ||
+      existing.expires_at <= retentionStartedAt
+    ) {
       throw httpError(
-        "This email registration claim has expired. Please restart registration.",
+        "The registration email claim is no longer active.",
         409
       );
     }
 
-    throw httpError(
-      "This email address is already reserved by another registration.",
-      409
-    );
+    return existing.claim_id;
   }
 
   const claimId = crypto.randomUUID();
@@ -85,19 +59,35 @@ export async function ensureEmailClaim({
          user_id,
          identity_id,
          email_hash,
+         hash_key_version,
          claim_status,
-         claimed_at,
          retention_started_at,
-         expires_at,
-         released_at
+         expires_at
        )
-       VALUES (?1, ?2, ?3, ?4, 'ACTIVE', ?5, ?6, ?7, NULL)`
+       SELECT
+         ?1,
+         ?2,
+         ?3,
+         ?4,
+         1,
+         'ACTIVE',
+         ?5,
+         ?6
+       WHERE EXISTS (
+         SELECT 1
+         FROM user_auth_identities
+         WHERE identity_id = ?3
+           AND user_id = ?2
+           AND identity_type = 'EMAIL'
+           AND identity_scope = 'GLOBAL'
+           AND identity_hash = ?4
+           AND verified_at IS NULL
+       )`
     ).bind(
       claimId,
       userId,
       identityId,
       emailHash,
-      nowIso,
       retentionStartedAt,
       draftExpiresAt
     ).run();
@@ -107,40 +97,24 @@ export async function ensureEmailClaim({
     }
   }
 
-  const persisted = await db.prepare(
-    `SELECT
-       claim_id,
-       user_id,
-       identity_id,
-       email_hash,
-       claim_status,
-       expires_at
-     FROM registration_draft_email_claims
-     WHERE email_hash = ?1
-       AND claim_status = 'ACTIVE'
-     LIMIT 1`
-  ).bind(emailHash).first();
+  // Baca semula untuk mengesan claim yang dimasukkan
+  // oleh permintaan serentak.
+  const persisted = await findClaim(
+    db,
+    userId,
+    identityId
+  );
 
-  if (!persisted) {
-    throw new Error(
-      "Unable to establish the registration email claim."
-    );
-  }
-
-  const belongsToSameDraft =
-    persisted.user_id === userId &&
-    persisted.identity_id === identityId;
-
-  const isActive =
-    !persisted.expires_at ||
-    persisted.expires_at > new Date().toISOString();
-
-  if (!belongsToSameDraft || !isActive) {
+  if (
+    !persisted ||
+    persisted.claim_status !== "ACTIVE" ||
+    persisted.expires_at <= new Date().toISOString()
+  ) {
     throw httpError(
-      "This email address is already reserved by another registration.",
+      "Unable to reserve the registration email.",
       409
     );
   }
 
-  return persisted;
+  return persisted.claim_id;
 }
