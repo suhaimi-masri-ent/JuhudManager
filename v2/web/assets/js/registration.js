@@ -41,9 +41,7 @@ function startOtpResendCountdown(seconds = 60) {
       ? `Resend code (${remaining}s)`
       : "Resend verification code";
 
-    if (remaining <= 0) {
-      stopOtpResendCountdown();
-    }
+    if (remaining <= 0) stopOtpResendCountdown();
   }
 
   update();
@@ -57,23 +55,20 @@ function startOtpResendCountdown(seconds = 60) {
 }
 
 function maskEmail(value) {
-  const email = String(value || "").trim();
-  const parts = email.split("@");
+  const parts = String(value || "").trim().split("@");
 
   if (parts.length !== 2) return "Not available";
 
   const local = parts[0];
-
-  const maskedLocal = local.length <= 2
+  const masked = local.length <= 2
     ? `${local.charAt(0) || "*"}*`
     : `${local.slice(0, 2)}${"*".repeat(Math.min(local.length - 2, 6))}`;
 
-  return `${maskedLocal}@${parts[1]}`;
+  return `${masked}@${parts[1]}`;
 }
 
 function maskNationalId(value) {
   const id = String(value || "").replace(/\s/g, "");
-
   if (!id) return "Not available";
 
   return `${"*".repeat(Math.max(0, id.length - 4))}${id.slice(-4)}`;
@@ -98,8 +93,7 @@ function ensureProgressPanel() {
   panel.setAttribute("aria-live", "polite");
   panel.hidden = true;
 
-  const formView = $("registrationFormView");
-  formView.appendChild(panel);
+  $("registrationFormView").appendChild(panel);
 
   return panel;
 }
@@ -209,11 +203,9 @@ function createResumeControls() {
   button.insertAdjacentElement("afterend", note);
 
   button.addEventListener("click", () => {
-    const nextMode = state.registrationMode === "START"
-      ? "RESUME"
-      : "START";
-
-    setRegistrationMode(nextMode);
+    setRegistrationMode(
+      state.registrationMode === "START" ? "RESUME" : "START"
+    );
   });
 }
 
@@ -233,14 +225,26 @@ function makeIdempotencyKey() {
   ).join("");
 }
 
-function getRegistrationIdempotencyKey(data) {
-  const fingerprint = JSON.stringify({
+async function hashFingerprint(data) {
+  const canonical = JSON.stringify({
     fullName: data.fullName,
     countryCode: data.countryCode,
     nationalId: data.nationalId,
     email: data.email.toLowerCase(),
     whatsapp: data.whatsapp
   });
+
+  const bytes = new TextEncoder().encode(canonical);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+
+  return Array.from(
+    new Uint8Array(digest),
+    byte => byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+
+async function getRegistrationIdempotencyKey(data) {
+  const fingerprint = await hashFingerprint(data);
 
   if (
     state.idempotencyFingerprint === fingerprint &&
@@ -264,7 +268,7 @@ function getRegistrationIdempotencyKey(data) {
       return saved.key;
     }
   } catch {
-    // Generate a new key if stored state is unavailable.
+    // Continue by generating a fresh key.
   }
 
   const key = makeIdempotencyKey();
@@ -275,13 +279,10 @@ function getRegistrationIdempotencyKey(data) {
   try {
     sessionStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({
-        fingerprint,
-        key
-      })
+      JSON.stringify({ fingerprint, key })
     );
   } catch {
-    // The in-memory key remains usable for this page session.
+    // The in-memory key remains available for this page session.
   }
 
   return key;
@@ -427,16 +428,14 @@ $("registrationForm").addEventListener("submit", async event => {
       );
     } else {
       const idempotencyKey =
-        getRegistrationIdempotencyKey(registrationData);
+        await getRegistrationIdempotencyKey(registrationData);
 
       result = await apiRequest(
         "/auth/register/start",
         registrationData,
         null,
         "POST",
-        {
-          "Idempotency-Key": idempotencyKey
-        }
+        { "Idempotency-Key": idempotencyKey }
       );
     }
 
@@ -560,7 +559,6 @@ $("backToLogin").addEventListener("click", () => {
   state.registrationStep = "FORM";
 
   clearRegistrationIdempotencyKey();
-
   setRegistrationMode("START");
 
   $("dot2").classList.remove("active");
@@ -577,6 +575,7 @@ $("backToLogin").addEventListener("click", () => {
     "Send password setup email";
 
   const progress = $("registrationProgress");
+
   if (progress) {
     progress.hidden = true;
     progress.replaceChildren();
