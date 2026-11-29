@@ -141,6 +141,11 @@ function renderRoleNavigation(user) {
         "./admin-registrations.html"
       ),
       createWorkspaceCard(
+        "Registration Lifecycle Settings",
+        "Configure how long incomplete registration drafts are retained. Changes are audited.",
+        "./super-admin-registration-settings.html"
+      ),
+      createWorkspaceCard(
         "User Management",
         "View user profiles, roles, account status and activity history. Archive or restore eligible accounts.",
         "./super-admin-users.html"
