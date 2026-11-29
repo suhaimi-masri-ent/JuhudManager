@@ -2,8 +2,8 @@
 # JuhudManager V2 — Master Decision Register
 
 **Document ID:** JMV2-MDR-001  
-**Version:** 4.1  
-**Date:** 28 November 2026  
+**Version:** 4.2  
+**Date:** 29 November 2026  
 **Status:** Working Baseline — Consolidated for Review
 
 ---
