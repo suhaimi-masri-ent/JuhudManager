@@ -1,7 +1,13 @@
 
 import { API_BASE } from "./config.js";
 
-export async function apiRequest(path, body, token, method = null) {
+export async function apiRequest(
+  path,
+  body,
+  token,
+  method = null,
+  additionalHeaders = {}
+) {
   if (!API_BASE) {
     throw new Error(
       "API is not connected yet. Configure the V2 Worker URL first."
@@ -11,7 +17,8 @@ export async function apiRequest(path, body, token, method = null) {
   const requestMethod = method || (body ? "POST" : "GET");
 
   const headers = {
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
+    ...additionalHeaders
   };
 
   if (token) {
@@ -39,9 +46,16 @@ export async function apiRequest(path, body, token, method = null) {
   }
 
   if (!response.ok) {
-    throw new Error(
+    const error = new Error(
       result.error || "The request could not be completed."
     );
+
+    error.status = response.status;
+    error.retryAfterSeconds = Number(
+      response.headers.get("Retry-After") || 0
+    );
+
+    throw error;
   }
 
   return result;
