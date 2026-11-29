@@ -19,6 +19,10 @@ import {
 } from "../auth/registrations.js";
 
 import {
+  createMethodBRegistrationDraft
+} from "../auth/registration/method-b.js";
+
+import {
   issueActivationToken
 } from "../auth/activation.js";
 
@@ -33,6 +37,11 @@ const RATE_LIMITS = {
   REGISTER: {
     scope: "REGISTER",
     limit: 10,
+    windowSeconds: 3600
+  },
+  REGISTER_METHOD_B: {
+    scope: "REGISTER_METHOD_B",
+    limit: 5,
     windowSeconds: 3600
   },
   REGISTER_RESUME: {
@@ -226,6 +235,25 @@ function validResumeRegistration(body) {
   );
 }
 
+function validMethodBRegistration(body) {
+  return Boolean(
+    body &&
+    typeof body.fullName === "string" &&
+    body.fullName.trim() &&
+    body.fullName.trim().length <= 150 &&
+    typeof body.countryCode === "string" &&
+    /^[A-Za-z]{2}$/.test(body.countryCode.trim()) &&
+    typeof body.nationalId === "string" &&
+    body.nationalId.trim() &&
+    body.nationalId.trim().length <= 100 &&
+    typeof body.registrationCountryId === "string" &&
+    /^[A-Za-z]{2}$/.test(
+      body.registrationCountryId.trim()
+    ) &&
+    typeof body.password === "string"
+  );
+}
+
 function validRecoveryEmail(body) {
   return Boolean(
     body &&
@@ -237,7 +265,85 @@ function validRecoveryEmail(body) {
 
 export async function handleAuthRequest(request, env, url) {
   // =======================================================
-  // REGISTRATION START
+  // METHOD B REGISTRATION START
+  // =======================================================
+
+  if (
+    url.pathname === "/auth/register/method-b/start" &&
+    request.method === "POST"
+  ) {
+    const limited = await checkRateLimit(
+      request,
+      env,
+      RATE_LIMITS.REGISTER_METHOD_B
+    );
+
+    if (limited) return limited;
+
+    let body;
+
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_METHOD_B_READ_BODY"
+      );
+    }
+
+    if (!body) {
+      return json({
+        error: "A valid JSON request body is required."
+      }, 400);
+    }
+
+    if (!validMethodBRegistration(body)) {
+      return json({
+        error: "Valid fullName, countryCode, nationalId, registrationCountryId and password are required."
+      }, 400);
+    }
+
+    const idempotencyKey = request.headers.get(
+      "Idempotency-Key"
+    );
+
+    if (
+      !idempotencyKey ||
+      idempotencyKey.length < 16 ||
+      idempotencyKey.length > 200 ||
+      !/^[A-Za-z0-9._:-]+$/.test(idempotencyKey)
+    ) {
+      return json({
+        error: "A valid Idempotency-Key header is required."
+      }, 400);
+    }
+
+    try {
+      const result = await createMethodBRegistrationDraft({
+        db: env.DB,
+        env,
+        fullName: body.fullName,
+        countryCode: body.countryCode,
+        nationalId: body.nationalId,
+        registrationCountryId: body.registrationCountryId,
+        password: body.password,
+        idempotencyKey
+      });
+
+      return json({
+        ok: true,
+        ...result
+      }, result.resumed ? 200 : 201);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_METHOD_B_CREATE_DRAFT"
+      );
+    }
+  }
+
+  // =======================================================
+  // METHOD A REGISTRATION START
   // =======================================================
 
   if (
