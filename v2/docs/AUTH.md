@@ -267,7 +267,7 @@ Pengguna tidak boleh dipaksa memulakan pendaftaran baharu apabila pendaftaran se
 
 Tempoh sebelum draft pendaftaran luput secara asas ialah 30 hari. Tempoh ini menentukan jangka hayat draft aktif, bukan tempoh penyimpanan rekod selepas draft luput.
 
-Konfigurasi retention boleh ditetapkan antara 1 hingga 365 hari bagi draft baharu.
+Tempoh luput draft boleh dikonfigurasikan antara 1 hingga 365 hari bagi draft baharu. Tetapan ini menentukan jangka hayat draft aktif dan bukan tempoh penyimpanan rekod selepas draft luput.
 
 Peraturan:
 
