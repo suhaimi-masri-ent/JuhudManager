@@ -68,7 +68,10 @@ async function readJson(request) {
   if (contentLength !== null) {
     const declaredLength = Number(contentLength);
 
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength > MAX_BODY_BYTES
+    ) {
       throw httpError("Request body is too large.", 413);
     }
   }
@@ -91,7 +94,8 @@ async function readJson(request) {
 }
 
 function validUserId(value) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 async function getCancellationEligibility(db, userId) {
@@ -128,6 +132,23 @@ async function getCancellationEligibility(db, userId) {
         WHERE o.user_id = u.user_id
           AND o.consumed_at IS NULL
           AND o.invalidated_at IS NULL) AS active_otp_count,
+
+       (SELECT COUNT(*)
+        FROM registration_recovery_otp_requests o
+        WHERE o.user_id = u.user_id
+          AND o.consumed_at IS NULL
+          AND o.invalidated_at IS NULL) AS active_recovery_otp_count,
+
+       (SELECT COUNT(*)
+        FROM registration_recovery_grants g
+        WHERE g.user_id = u.user_id
+          AND g.consumed_at IS NULL
+          AND g.invalidated_at IS NULL) AS active_recovery_grant_count,
+
+       (SELECT COUNT(*)
+        FROM registration_draft_email_claims c
+        WHERE c.user_id = u.user_id
+          AND c.claim_status = 'ACTIVE') AS active_email_claim_count,
 
        (SELECT COUNT(*)
         FROM user_credentials c
@@ -179,7 +200,10 @@ async function getCancellationEligibility(db, userId) {
     blockers,
     identitiesToRevoke: Number(row.unverified_detail_count),
     pendingAuthIdentitiesToRevoke: Number(row.pending_auth_count),
-    activeOtpRequestsToInvalidate: Number(row.active_otp_count)
+    activeOtpRequestsToInvalidate: Number(row.active_otp_count),
+    activeRecoveryOtpsToInvalidate: Number(row.active_recovery_otp_count),
+    activeRecoveryGrantsToInvalidate: Number(row.active_recovery_grant_count),
+    activeEmailClaimsToRelease: Number(row.active_email_claim_count)
   };
 }
 
@@ -220,7 +244,83 @@ async function cancelRegistration({
 
   const now = new Date().toISOString();
 
-  const statements = [
+  const beforeState = {
+    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
+    accountStatus: "DISABLED",
+    activeEmailClaims: eligibility.activeEmailClaimsToRelease,
+    pendingAuthIdentities: eligibility.pendingAuthIdentitiesToRevoke,
+    activeRegistrationOtps: eligibility.activeOtpRequestsToInvalidate,
+    activeRecoveryOtps: eligibility.activeRecoveryOtpsToInvalidate,
+    activeRecoveryGrants: eligibility.activeRecoveryGrantsToInvalidate
+  };
+
+  const results = await db.batch([
+    // 1. Invalidate ordinary registration OTPs.
+    db.prepare(
+      `UPDATE auth_otp_requests
+       SET invalidated_at = ?1
+       WHERE user_id = ?2
+         AND otp_purpose = 'REGISTER'
+         AND consumed_at IS NULL
+         AND invalidated_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?2
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
+    ).bind(now, userId),
+
+    // 2. Invalidate registration recovery OTPs.
+    db.prepare(
+      `UPDATE registration_recovery_otp_requests
+       SET invalidated_at = ?1
+       WHERE user_id = ?2
+         AND consumed_at IS NULL
+         AND invalidated_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?2
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
+    ).bind(now, userId),
+
+    // 3. Invalidate all outstanding recovery grants.
+    db.prepare(
+      `UPDATE registration_recovery_grants
+       SET invalidated_at = ?1
+       WHERE user_id = ?2
+         AND consumed_at IS NULL
+         AND invalidated_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?2
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
+    ).bind(now, userId),
+
+    // 4. Release the temporary email claim.
+    // The release reason is mandatory for RELEASED claims.
+    db.prepare(
+      `UPDATE registration_draft_email_claims
+       SET
+         claim_status = 'RELEASED',
+         released_at = ?1,
+         release_reason = ?2,
+         updated_at = ?1
+       WHERE user_id = ?3
+         AND claim_status = 'ACTIVE'
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?3
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
+    ).bind(now, reason, userId),
+
+    // 5. Revoke unverified National ID and WhatsApp details.
     db.prepare(
       `UPDATE user_registration_identity_details
        SET
@@ -230,9 +330,16 @@ async function cancelRegistration({
          release_reason = ?3,
          updated_at = ?1
        WHERE user_id = ?4
-         AND identity_status = 'UNVERIFIED'`
+         AND identity_status = 'UNVERIFIED'
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?4
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
     ).bind(now, administratorId, reason, userId),
 
+    // 6. Revoke pending authentication identities.
     db.prepare(
       `UPDATE user_auth_identities
        SET
@@ -241,17 +348,18 @@ async function cancelRegistration({
          revoked_by = ?2,
          updated_at = ?1
        WHERE user_id = ?3
-         AND verification_status = 'PENDING'`
+         AND verification_status IN ('PENDING', 'EXPIRED')
+         AND verified_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?3
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+         )`
     ).bind(now, administratorId, userId),
 
-    db.prepare(
-      `UPDATE auth_otp_requests
-       SET invalidated_at = ?1
-       WHERE user_id = ?2
-         AND consumed_at IS NULL
-         AND invalidated_at IS NULL`
-    ).bind(now, userId),
-
+    // 7. Mark the registration cancelled only after
+    // all outstanding credentials and claims are handled.
     db.prepare(
       `UPDATE user_registration_reviews
        SET
@@ -270,35 +378,82 @@ async function cancelRegistration({
            WHERE u.user_id = ?4
              AND u.account_status = 'DISABLED'
              AND (u.email IS NULL OR length(trim(u.email)) = 0)
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM registration_draft_email_claims c
+           WHERE c.user_id = ?4
+             AND c.claim_status = 'ACTIVE'
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM registration_recovery_otp_requests o
+           WHERE o.user_id = ?4
+             AND o.consumed_at IS NULL
+             AND o.invalidated_at IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM registration_recovery_grants g
+           WHERE g.user_id = ?4
+             AND g.consumed_at IS NULL
+             AND g.invalidated_at IS NULL
          )`
     ).bind(administratorId, now, reason, userId),
 
+    // 8. Preserve an audit record of the completed cancellation.
     db.prepare(
       `INSERT INTO audit_logs (
          audit_id,
+         actor_user_id,
          action,
          entity_type,
-         entity_id
+         entity_id,
+         before_json,
+         after_json,
+         reason,
+         created_at
        )
        SELECT
-         lower(hex(randomblob(16))),
-         NULL,
-         NULL,
-         NULL
-       WHERE changes() <> 1`
+         ?1,
+         ?2,
+         'REGISTRATION_CANCELLED',
+         'USER_REGISTRATION',
+         ?3,
+         ?4,
+         ?5,
+         ?6,
+         ?7
+       WHERE EXISTS (
+         SELECT 1
+         FROM user_registration_reviews r
+         WHERE r.user_id = ?3
+           AND r.registration_status = 'CANCELLED'
+           AND r.reviewed_by = ?2
+           AND r.reviewed_at = ?7
+       )`
+    ).bind(
+      crypto.randomUUID(),
+      administratorId,
+      userId,
+      JSON.stringify(beforeState),
+      JSON.stringify({
+        registrationStatus: "CANCELLED",
+        emailClaimReleased: true,
+        outstandingOtpsAndGrantsInvalidated: true,
+        identitiesRevoked: true
+      }),
+      reason,
+      now
     )
-  ];
+  ]);
 
-  const results = await db.batch(statements);
+  const reviewChanges = results?.[6]?.meta?.changes ?? 0;
+  const auditChanges = results?.[7]?.meta?.changes ?? 0;
 
-  const detailChanges = results?.[0]?.meta?.changes ?? 0;
-  const authChanges = results?.[1]?.meta?.changes ?? 0;
-  const otpChanges = results?.[2]?.meta?.changes ?? 0;
-  const reviewChanges = results?.[3]?.meta?.changes ?? 0;
-
-  if (reviewChanges !== 1) {
+  if (reviewChanges !== 1 || auditChanges !== 1) {
     throw httpError(
-      "Registration cancellation could not be confirmed.",
+      "Registration cancellation could not be confirmed. No success should be assumed.",
       409
     );
   }
@@ -307,9 +462,12 @@ async function cancelRegistration({
     userId,
     registrationStatus: "CANCELLED",
     cancelledAt: now,
-    identitiesRevoked: detailChanges,
-    authenticationIdentitiesRevoked: authChanges,
-    otpRequestsInvalidated: otpChanges
+    otpRequestsInvalidated: results?.[0]?.meta?.changes ?? 0,
+    recoveryOtpsInvalidated: results?.[1]?.meta?.changes ?? 0,
+    recoveryGrantsInvalidated: results?.[2]?.meta?.changes ?? 0,
+    emailClaimsReleased: results?.[3]?.meta?.changes ?? 0,
+    identitiesRevoked: results?.[4]?.meta?.changes ?? 0,
+    authenticationIdentitiesRevoked: results?.[5]?.meta?.changes ?? 0
   };
 }
 
@@ -362,7 +520,7 @@ export async function handleAdminRegistrationCancellationRequest(
 
     return json({
       ok: true,
-      message: "Incomplete registration cancelled. Identity claims were revoked and retained in history.",
+      message: "Incomplete registration cancelled. Recovery credentials invalidated, email claim released, and identity history retained.",
       cancellation: result
     });
   } catch (error) {
