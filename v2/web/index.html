@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -16,10 +17,12 @@
         <div class="brand-icon">✦</div>
         <span>JuhudManager</span>
       </div>
+
       <div class="hero-content">
         <h1>Working together.<br>Moving forward.</h1>
         <p>A dedicated platform for managing Jemaah, Takaza and collective Juhud activities.</p>
       </div>
+
       <div class="hero-footer">JuhudManager V2 · Community Management Platform</div>
     </aside>
 
@@ -109,7 +112,9 @@
                   required placeholder="+60123456789">
               </div>
 
-              <button class="primary" type="submit" id="registerButton">Continue</button>
+              <button class="primary" type="submit" id="registerButton">
+                Continue
+              </button>
             </form>
 
             <p class="small-note">
@@ -117,7 +122,69 @@
               verification and login at this stage. National ID and WhatsApp
               are not login methods.
             </p>
+
+            <div class="registration-recovery-entry">
+              <p class="small-note">
+                Already started registration but did not finish email verification?
+              </p>
+              <button class="primary secondary" id="openRecoveryButton" type="button">
+                Recover incomplete registration
+              </button>
+            </div>
           </div>
+
+          <section id="recoveryView" class="hidden">
+            <h2>Recover registration</h2>
+            <p class="subtitle">
+              Enter the original email address used when registration was started.
+              Recovery instructions will only be sent to that original address.
+            </p>
+
+            <form id="recoveryRequestForm">
+              <div class="field">
+                <label for="recoveryEmail">Original email address</label>
+                <input id="recoveryEmail" type="email" maxlength="254"
+                  autocomplete="email" required placeholder="name@example.com">
+              </div>
+
+              <button class="primary" type="submit" id="recoveryRequestButton">
+                Send recovery code
+              </button>
+            </form>
+
+            <div id="recoveryOtpView" class="hidden">
+              <p class="subtitle">
+                Enter the six-digit recovery code sent to your original email.
+              </p>
+
+              <form id="recoveryVerifyForm">
+                <div class="field">
+                  <label for="recoveryOtp">Recovery code</label>
+                  <input id="recoveryOtp" type="text" inputmode="numeric"
+                    autocomplete="one-time-code" maxlength="6"
+                    pattern="[0-9]{6}" required placeholder="000000">
+                </div>
+
+                <button class="primary" type="submit" id="recoveryVerifyButton">
+                  Verify recovery code
+                </button>
+              </form>
+            </div>
+
+            <div id="recoveryContinueView" class="hidden">
+              <p class="small-note" id="recoveryContinueStatus">
+                Your recovery code has been verified.
+              </p>
+
+              <button class="primary" id="continueRecoveryButton" type="button">
+                Continue registration
+              </button>
+            </div>
+
+            <button class="primary secondary" id="cancelRecoveryButton" type="button">
+              Back to registration
+            </button>
+          </section>
 
           <div id="otpView" class="hidden">
             <h2>Verify your email</h2>
@@ -132,23 +199,32 @@
                 <input id="otpCode" inputmode="numeric" autocomplete="one-time-code"
                   maxlength="6" pattern="[0-9]{6}" required placeholder="000000">
               </div>
-              <button class="primary" type="submit" id="verifyButton">Verify Email</button>
+
+              <button class="primary" type="submit" id="verifyButton">
+                Verify Email
+              </button>
             </form>
 
             <button class="primary secondary" id="resendOtpButton"
               type="button" disabled>Resend code (60s)</button>
-            <p class="small-note" id="otpResendNote">The code expires after five minutes.</p>
+
+            <p class="small-note" id="otpResendNote">
+              The code expires after five minutes.
+            </p>
           </div>
 
           <div id="completeView" class="hidden">
             <h2>Email verified</h2>
             <p class="subtitle">Your registration has moved to Admin review.</p>
+
             <p class="small-note" id="setupEmailStatus">
               Your email is verified. Request your password setup email.
             </p>
+
             <button class="primary" id="requestSetupEmailButton" type="button">
               Send password setup email
             </button>
+
             <button class="primary secondary" id="backToLogin" type="button">
               Go to Login
             </button>
