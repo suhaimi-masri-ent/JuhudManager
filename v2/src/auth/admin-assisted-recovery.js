@@ -1,5 +1,6 @@
 
 import { hashValue } from "./crypto.js";
+import { expireRegistrationDraftIfDue } from "./registration-lifecycle.js";
 
 const TOKEN_LIFETIME_MINUTES = 15;
 const TOKEN_LIFETIME_SECONDS = 15 * 60;
@@ -157,6 +158,20 @@ export async function approveAdminAssistedRecovery({
   if (!userId || !adminId) {
     throw httpError("User and administrator IDs are required.", 400);
   }
+
+  
+  const lifecycle = await expireRegistrationDraftIfDue({
+    db,
+    userId
+  });
+
+  if (lifecycle.expired) {
+    throw httpError(
+      "This registration draft has expired and is no longer eligible for assisted recovery.",
+      409
+    );
+  }
+
 
   const now = nowIso();
 
