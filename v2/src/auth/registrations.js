@@ -219,10 +219,6 @@ async function findExactRegistrationDraft({
        AND u.email IS NULL
        AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
        AND r.draft_expired_at IS NULL
-       AND (
-         r.draft_expires_at IS NULL
-         OR r.draft_expires_at > ?6
-       )
        AND e.verification_status IN ('PENDING', 'EXPIRED')
        AND e.verified_at IS NULL
      LIMIT 1`
@@ -232,7 +228,6 @@ async function findExactRegistrationDraft({
     hashes.nationalIdHash,
     hashes.emailHash,
     hashes.whatsappHash,
-    now
   ).first();
 }
 
