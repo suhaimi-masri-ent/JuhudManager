@@ -1,9 +1,8 @@
-
 import {
   encryptValue,
   hashValue,
   normalizeDestination
-} from "../crypto.js";
+} from "../../crypto.js";
 
 export const DEFAULT_RETENTION_DAYS = 30;
 export const RESERVATION_MINUTES = 15;
