@@ -265,7 +265,7 @@ Pengguna tidak boleh dipaksa memulakan pendaftaran baharu apabila pendaftaran se
 
 ### 4.5 Registration Expiry and Retention
 
-Tempoh retention asas bagi draft pendaftaran ialah 30 hari.
+Tempoh sebelum draft pendaftaran luput secara asas ialah 30 hari. Tempoh ini menentukan jangka hayat draft aktif, bukan tempoh penyimpanan rekod selepas draft luput.
 
 Konfigurasi retention boleh ditetapkan antara 1 hingga 365 hari bagi draft baharu.
 
