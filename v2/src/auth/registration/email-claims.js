@@ -108,7 +108,7 @@ export async function ensureEmailClaim({
   if (
     !persisted ||
     persisted.claim_status !== "ACTIVE" ||
-    persisted.expires_at <= new Date().toISOString()
+    persisted.expires_at <= retentionStartedAt
   ) {
     throw httpError(
       "Unable to reserve the registration email.",
