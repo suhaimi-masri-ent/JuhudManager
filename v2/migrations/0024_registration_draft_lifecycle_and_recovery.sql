@@ -8,7 +8,8 @@
 -- 2. Reserve registration email claims for the draft lifecycle.
 -- 3. Add registration-start idempotency records.
 -- 4. Add secure registration recovery OTP and one-use grants.
--- 5. Preserve all existing user and durable identity history.
+-- 5. Enforce email-claim conversion before registration OTP consumption.
+-- 6. Preserve all existing user and durable identity history.
 --
 -- IMPORTANT:
 -- Apply only to the dedicated JuhudManager V2 D1 database.
@@ -40,12 +41,12 @@ WHERE draft_expires_at IS NOT NULL
 -- 2. REGISTRATION EMAIL CLAIMS
 -- =========================================================
 --
--- An email claim protects the original registration email
+-- The email claim protects the original registration email
 -- throughout the draft lifecycle, independently of the
 -- temporary 15-minute authentication identity reservation.
 --
--- No plaintext email or encrypted email is stored here.
--- email_hash uses the existing EMAIL:GLOBAL HMAC format.
+-- No plaintext or encrypted email is stored here.
+-- email_hash uses the EMAIL:GLOBAL HMAC format.
 
 CREATE TABLE registration_draft_email_claims (
   claim_id TEXT PRIMARY KEY,
@@ -135,8 +136,7 @@ WHERE claim_status = 'ACTIVE';
 -- Store only hashes of the client idempotency key and
 -- request fingerprint. Never store the raw key.
 --
--- Expired records must be removed inline before a key hash
--- is reused. Retention is 24 hours.
+-- Expired records have a separate 24-hour retention.
 
 CREATE TABLE registration_start_idempotency (
   idempotency_id TEXT PRIMARY KEY,
@@ -151,7 +151,6 @@ CREATE TABLE registration_start_idempotency (
     REFERENCES users(user_id),
 
   created_at TEXT NOT NULL,
-
   expires_at TEXT NOT NULL,
 
   CHECK (expires_at > created_at)
@@ -169,7 +168,7 @@ ON registration_start_idempotency(expires_at);
 -- =========================================================
 --
 -- OTP destination is never duplicated here.
--- The application must retrieve and decrypt the original
+-- The application retrieves and decrypts the original
 -- email from user_auth_identities using identity_id.
 --
 -- Only the OTP hash is stored.
@@ -239,8 +238,8 @@ WHERE consumed_at IS NULL
 -- Store only the one-use grant token hash.
 -- Grant lifetime is 10 minutes.
 --
--- The application must consume a grant atomically and must
--- reject expired, consumed or invalidated grants.
+-- The application consumes a grant atomically and rejects
+-- expired, consumed or invalidated grants.
 
 CREATE TABLE registration_recovery_grants (
   grant_id TEXT PRIMARY KEY,
@@ -296,13 +295,11 @@ ON registration_recovery_grants(user_id, created_at);
 -- Default draft retention: 30 days.
 -- Allowed range: 1-365 days.
 --
--- Application changes must be audited.
 -- New settings apply to new drafts only.
--- Existing draft expiry timestamps must not be recalculated.
+-- Existing draft expiry timestamps are not recalculated.
 
 CREATE TABLE registration_lifecycle_settings (
   setting_key TEXT PRIMARY KEY,
-
   setting_value TEXT NOT NULL,
 
   updated_by TEXT
@@ -329,3 +326,57 @@ VALUES (
   'draft_retention_days',
   '30'
 );
+
+
+-- =========================================================
+-- 7. EMAIL CLAIM CONVERSION GUARD
+-- =========================================================
+--
+-- Legacy registrations without a registration email claim
+-- remain compatible.
+--
+-- For registrations that have a claim, the claim must be
+-- CONVERTED before the REGISTER OTP can be consumed.
+--
+-- RAISE(ABORT) is intentional: it rolls back the complete
+-- D1 batch, including identity verification, user email
+-- update and registration review transition.
+--
+-- A RELEASED or EXPIRED claim must never pass this guard.
+
+CREATE TRIGGER trg_registration_otp_email_claim_guard
+BEFORE UPDATE OF consumed_at ON auth_otp_requests
+WHEN OLD.consumed_at IS NULL
+  AND NEW.consumed_at IS NOT NULL
+  AND NEW.otp_purpose = 'REGISTER'
+BEGIN
+  SELECT CASE
+    WHEN EXISTS (
+      SELECT 1
+      FROM registration_draft_email_claims c
+      WHERE c.user_id = NEW.user_id
+        AND c.identity_id = NEW.identity_id
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM registration_draft_email_claims c
+      INNER JOIN user_auth_identities i
+        ON i.identity_id = c.identity_id
+       AND i.user_id = c.user_id
+      WHERE c.user_id = NEW.user_id
+        AND c.identity_id = NEW.identity_id
+        AND c.email_hash = i.identity_hash
+        AND c.claim_status = 'CONVERTED'
+        AND c.released_at IS NULL
+        AND i.identity_type = 'EMAIL'
+        AND i.identity_scope = 'GLOBAL'
+        AND i.verification_status = 'VERIFIED'
+        AND i.verified_at IS NOT NULL
+        AND i.expires_at IS NULL
+    )
+    THEN RAISE(
+      ABORT,
+      'Registration email claim must be converted before OTP consumption.'
+    )
+  END;
+END;
