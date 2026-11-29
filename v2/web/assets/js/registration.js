@@ -19,8 +19,6 @@ const state = {
   idempotencyKey: null
 };
 
-const STORAGE_KEY = "jm_v2_registration_request";
-
 let otpResendInterval = null;
 
 function stopOtpResendCountdown() {
@@ -56,16 +54,25 @@ function startOtpResendCountdown(seconds = 60) {
 }
 
 function maskEmail(value) {
-  const parts = String(value || "").trim().split("@");
+  const [local, domain] = String(value || "").trim().split("@");
 
-  if (parts.length !== 2) return "Not available";
+  if (!local || !domain) return "********";
 
-  const local = parts[0];
-  const masked = local.length <= 2
-    ? `${local.charAt(0) || "*"}*`
-    : `${local.slice(0, 2)}${"*".repeat(Math.min(local.length - 2, 6))}`;
+  const visibleLocal = local.length <= 2
+    ? local.slice(0, 1)
+    : local.slice(0, 2);
 
-  return `${masked}@${parts[1]}`;
+  const domainParts = domain.split(".");
+  const domainName = domainParts.shift() ?? "";
+  const suffix = domainParts.length
+    ? `.${domainParts.join(".")}`
+    : "";
+
+  const visibleDomain = domainName.length
+    ? domainName.slice(0, 1)
+    : "";
+
+  return `${visibleLocal}***@${visibleDomain}***${suffix}`;
 }
 
 function maskNationalId(value) {
@@ -94,7 +101,10 @@ function ensureProgressPanel() {
   panel.setAttribute("aria-live", "polite");
   panel.hidden = true;
 
-  $("registrationFormView").appendChild(panel);
+  $("otpView").insertBefore(
+    panel,
+    $("otpView").firstChild
+  );
 
   return panel;
 }
@@ -255,37 +265,10 @@ async function getRegistrationIdempotencyKey(data) {
     return state.idempotencyKey;
   }
 
-  try {
-    const saved = JSON.parse(
-      sessionStorage.getItem(STORAGE_KEY) || "null"
-    );
-
-    if (
-      saved &&
-      saved.fingerprint === fingerprint &&
-      typeof saved.key === "string"
-    ) {
-      state.idempotencyFingerprint = fingerprint;
-      state.idempotencyKey = saved.key;
-      return saved.key;
-    }
-  } catch {
-    // Generate a new key if stored state is unavailable.
-  }
-
   const key = makeIdempotencyKey();
 
   state.idempotencyFingerprint = fingerprint;
   state.idempotencyKey = key;
-
-  try {
-    sessionStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ fingerprint, key })
-    );
-  } catch {
-    // Keep the key in memory for this page session.
-  }
 
   return key;
 }
@@ -293,12 +276,6 @@ async function getRegistrationIdempotencyKey(data) {
 function clearRegistrationIdempotencyKey() {
   state.idempotencyFingerprint = null;
   state.idempotencyKey = null;
-
-  try {
-    sessionStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore unavailable session storage.
-  }
 }
 
 function getRegistrationData() {
