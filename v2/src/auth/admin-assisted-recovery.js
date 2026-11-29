@@ -84,7 +84,13 @@ function validateApprovalInput({
   }
 }
 
-
+/**
+ * Shared eligibility conditions for issuing and validating
+ * an Admin-assisted recovery token.
+ *
+ * Both the registration draft and email reservation must
+ * remain valid at the supplied timestamp.
+ */
 function eligibleRecoverySql(userPlaceholder, timePlaceholder) {
   return `
     EXISTS (
@@ -98,6 +104,11 @@ function eligibleRecoverySql(userPlaceholder, timePlaceholder) {
         AND r.admin_assisted_recovery_at IS NOT NULL
         AND r.admin_assisted_recovery_by IS NOT NULL
         AND r.admin_assisted_recovery_method IS NOT NULL
+        AND r.draft_expired_at IS NULL
+        AND (
+          r.draft_expires_at IS NULL
+          OR r.draft_expires_at > ${timePlaceholder}
+        )
     )
 
     AND EXISTS (
@@ -108,6 +119,7 @@ function eligibleRecoverySql(userPlaceholder, timePlaceholder) {
         AND e.identity_scope = 'GLOBAL'
         AND e.verification_status = 'PENDING'
         AND e.verified_at IS NULL
+        AND e.expires_at > ${timePlaceholder}
     )
 
     AND (
@@ -157,13 +169,18 @@ export async function approveAdminAssistedRecovery({
   });
 
   if (!userId || !adminId) {
-    throw httpError("User and administrator IDs are required.", 400);
+    throw httpError(
+      "User and administrator IDs are required.",
+      400
+    );
   }
 
-  
+  const now = nowIso();
+
   const lifecycle = await expireRegistrationDraftIfDue({
     db,
-    userId
+    userId,
+    now
   });
 
   if (lifecycle.expired) {
@@ -172,9 +189,6 @@ export async function approveAdminAssistedRecovery({
       409
     );
   }
-
-
-  const now = nowIso();
 
   const eligibility = `
     EXISTS (
@@ -186,6 +200,11 @@ export async function approveAdminAssistedRecovery({
         AND u.account_status = 'DISABLED'
         AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
         AND r.admin_assisted_recovery_at IS NULL
+        AND r.draft_expired_at IS NULL
+        AND (
+          r.draft_expires_at IS NULL
+          OR r.draft_expires_at > ?1
+        )
     )
 
     AND EXISTS (
@@ -196,6 +215,7 @@ export async function approveAdminAssistedRecovery({
         AND e.identity_scope = 'GLOBAL'
         AND e.verification_status = 'PENDING'
         AND e.verified_at IS NULL
+        AND e.expires_at > ?1
     )
 
     AND (
@@ -318,15 +338,33 @@ export async function issueAdminAssistedRecoveryToken({
   adminId
 }) {
   if (!env?.HMAC_SECRET) {
-    throw new Error("Authentication security secret is not configured.");
+    throw new Error(
+      "Authentication security secret is not configured."
+    );
   }
 
   if (!userId || !adminId) {
-    throw httpError("User and administrator IDs are required.", 400);
+    throw httpError(
+      "User and administrator IDs are required.",
+      400
+    );
   }
 
   const currentTime = new Date();
   const now = currentTime.toISOString();
+
+  const lifecycle = await expireRegistrationDraftIfDue({
+    db,
+    userId,
+    now
+  });
+
+  if (lifecycle.expired) {
+    throw httpError(
+      "This registration draft has expired and is no longer eligible for assisted recovery.",
+      409
+    );
+  }
 
   const windowStart = new Date(
     currentTime.getTime() - RATE_WINDOW_MINUTES * 60 * 1000
@@ -346,7 +384,15 @@ export async function issueAdminAssistedRecoveryToken({
     TOKEN_LIFETIME_SECONDS
   );
 
-  const eligibility = eligibleRecoverySql("?2");
+  const eligibilityForUpdate = eligibleRecoverySql(
+    "?2",
+    "?1"
+  );
+
+  const eligibilityForInsert = eligibleRecoverySql(
+    "?2",
+    "?6"
+  );
 
   const results = await db.batch([
     // Invalidate the previous unused token only when
@@ -363,7 +409,7 @@ export async function issueAdminAssistedRecoveryToken({
            WHERE user_id = ?2
              AND created_at >= ?3
          ) < ?4
-         AND ${eligibility}`
+         AND ${eligibilityForUpdate}`
     ).bind(
       now,
       userId,
@@ -391,7 +437,7 @@ export async function issueAdminAssistedRecoveryToken({
          WHERE user_id = ?2
            AND created_at >= ?7
        ) < ?8
-       AND ${eligibleRecoverySql("?2")}`
+       AND ${eligibilityForInsert}`
     ).bind(
       tokenId,
       userId,
@@ -456,7 +502,10 @@ export async function issueAdminAssistedRecoveryToken({
        FROM admin_assisted_recovery_tokens
        WHERE user_id = ?1
          AND created_at >= ?2`
-    ).bind(userId, windowStart).first();
+    ).bind(
+      userId,
+      windowStart
+    ).first();
 
     if ((recent?.total ?? 0) >= RATE_MAX_ISSUES) {
       throw httpError(
@@ -493,7 +542,9 @@ export async function findValidAdminAssistedRecoveryToken({
   token
 }) {
   if (!env?.HMAC_SECRET) {
-    throw new Error("Authentication security secret is not configured.");
+    throw new Error(
+      "Authentication security secret is not configured."
+    );
   }
 
   if (!validateRecoveryToken(token)) {
@@ -510,19 +561,59 @@ export async function findValidAdminAssistedRecoveryToken({
 
   const now = nowIso();
 
+  // First identify the token owner without accepting the token.
+  const candidate = await db.prepare(
+    `SELECT
+       recovery_token_id,
+       user_id
+     FROM admin_assisted_recovery_tokens
+     WHERE token_hash = ?1
+       AND consumed_at IS NULL
+       AND invalidated_at IS NULL
+       AND expires_at > ?2
+     LIMIT 1`
+  ).bind(
+    tokenHash,
+    now
+  ).first();
+
+  if (!candidate?.user_id) {
+    throw httpError(
+      "Password setup token is invalid or expired.",
+      400
+    );
+  }
+
+  // Apply the same inline expiry lifecycle used by registration.
+  const lifecycle = await expireRegistrationDraftIfDue({
+    db,
+    userId: candidate.user_id,
+    now
+  });
+
+  if (lifecycle.expired) {
+    throw httpError(
+      "This registration draft has expired. The recovery token can no longer be used.",
+      400
+    );
+  }
+
+  // Recheck token and account eligibility after lifecycle handling.
   const row = await db.prepare(
     `SELECT
        t.recovery_token_id,
        t.user_id,
        t.expires_at
      FROM admin_assisted_recovery_tokens t
-     WHERE t.token_hash = ?1
+     WHERE t.recovery_token_id = ?1
+       AND t.token_hash = ?2
        AND t.consumed_at IS NULL
        AND t.invalidated_at IS NULL
-       AND t.expires_at > ?2
-       AND ${eligibleRecoverySql("t.user_id")}
+       AND t.expires_at > ?3
+       AND ${eligibleRecoverySql("t.user_id", "?3")}
      LIMIT 1`
   ).bind(
+    candidate.recovery_token_id,
     tokenHash,
     now
   ).first();
