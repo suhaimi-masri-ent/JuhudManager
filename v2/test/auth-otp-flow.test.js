@@ -76,10 +76,11 @@ class Statement {
     const sql = this.sql;
     const a = this.args;
 
-    // Inline lifecycle expiry checks use six UPDATE statements.
-    // These statements make no changes for a non-expired draft.
+    // Scheduled/inline draft expiry has its own six UPDATE statements.
+    // Identify its OTP statement by user_id, not destination_hash.
     if (
       sql.includes("UPDATE auth_otp_requests") &&
+      sql.includes("WHERE user_id = ?2") &&
       sql.includes("EXISTS (") &&
       sql.includes("user_registration_reviews")
     ) {
@@ -96,8 +97,7 @@ class Statement {
       return { meta: { changes: 0 } };
     }
 
-    // Invalidate previous active OTP only if the new request
-    // is still within the rate limit and cooldown rules.
+    // Invalidate the previous active OTP when a replacement is eligible.
     if (
       sql.includes("UPDATE auth_otp_requests") &&
       sql.includes("destination_hash")
@@ -199,6 +199,7 @@ class Statement {
       return { meta: { changes: 1 } };
     }
 
+    // Delivery failure invalidates the newly inserted OTP.
     if (
       sql.includes("UPDATE auth_otp_requests") &&
       sql.includes("otp_request_id")
@@ -428,7 +429,6 @@ test("OTP request rejects an identity not owned by the user", async () => {
 
 test("OTP request rejects expired email reservation", async () => {
   const db = await createDb();
-
   db.identity.expires_at = "2000-01-01T00:00:00.000Z";
 
   await assert.rejects(
@@ -507,7 +507,6 @@ test("OTP request stores and sends a six-digit email OTP", async () => {
 
   assert.ok(result.requestId);
   assert.ok(result.expiresAt);
-
   assert.equal(db.requests.length, 1);
 
   const stored = db.requests[0];
@@ -545,10 +544,36 @@ test("OTP request enforces the 60-second resend cooldown", async () => {
   );
 
   assert.equal(db.requests.length, 1);
+  assert.equal(db.requests[0].invalidated_at, null);
+});
+
+test("resending after cooldown invalidates the previous active OTP", async () => {
+  const db = await createDb();
+
+  const testEnv = {
+    ...env,
+    OTP_DELIVERY: { async send() {} }
+  };
+
+  await request(db, {}, testEnv);
+
+  const oldRequest = db.requests[0];
+  const oldTime = new Date(Date.now() - 61000).toISOString();
+
+  oldRequest.created_at = oldTime;
+  oldRequest.last_sent_at = oldTime;
+
+  const result = await request(db, {}, testEnv);
+
+  assert.equal(db.requests.length, 2);
+  assert.ok(oldRequest.invalidated_at);
+  assert.equal(db.requests[1].otp_request_id, result.requestId);
+  assert.equal(db.requests[1].invalidated_at, null);
 });
 
 test("OTP request enforces the five-request rate limit", async () => {
   const db = await createDb();
+
   const destinationHash = await hashValue(
     env.HMAC_SECRET,
     "EMAIL:user@example.com"
