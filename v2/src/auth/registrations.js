@@ -6,10 +6,12 @@ import {
 } from "./crypto.js";
 
 import {
-  reservePendingIdentity
-} from "./identity-reservations.js";
+  expireRegistrationDraftIfDue
+} from "./registration-lifecycle.js";
 
-const REGISTRATION_RESERVATION_MINUTES = 15;
+const REGISTRATION_RETENTION_DAYS = 30;
+const REGISTRATION_RESERVATION_MINUTES =
+  REGISTRATION_RETENTION_DAYS * 24 * 60;
 
 function httpError(message, status) {
   const error = new Error(message);
@@ -71,6 +73,20 @@ function validateRegistrationInput({
   }
 }
 
+function requireRegistrationSecrets(env) {
+  if (!env?.HMAC_SECRET || !env?.ENCRYPTION_KEY) {
+    throw new Error(
+      "Registration security secrets are not configured."
+    );
+  }
+}
+
+function addDays(date, days) {
+  return new Date(
+    date.getTime() + days * 24 * 60 * 60 * 1000
+  ).toISOString();
+}
+
 async function prepareDurableIdentity({
   env,
   userId,
@@ -109,37 +125,167 @@ async function prepareDurableIdentity({
   };
 }
 
-async function cleanupFailedRegistration(db, userId) {
-  await db.batch([
-    db.prepare(
-      `DELETE FROM user_auth_identities
-       WHERE user_id = ?1`
-    ).bind(userId),
+async function calculateRegistrationHashes({
+  env,
+  fullName,
+  countryCode,
+  nationalId,
+  email,
+  whatsapp
+}) {
+  const normalizedName = normalizeFullName(fullName);
+  const normalizedCountry = countryCode.trim().toUpperCase();
+  const normalizedNationalId = normalizeNationalId(nationalId);
+  const normalizedEmail = normalizeDestination("EMAIL", email);
+  const normalizedWhatsApp = normalizeDestination(
+    "WHATSAPP",
+    whatsapp
+  );
 
-    db.prepare(
-      `DELETE FROM user_registration_identity_details
-       WHERE user_id = ?1`
-    ).bind(userId),
+  const [nationalIdHash, emailHash, whatsappHash] =
+    await Promise.all([
+      hashValue(
+        env.HMAC_SECRET,
+        `NATIONAL_ID:${normalizedCountry}:${normalizedNationalId}`
+      ),
+      hashValue(
+        env.HMAC_SECRET,
+        `EMAIL:GLOBAL:${normalizedEmail}`
+      ),
+      hashValue(
+        env.HMAC_SECRET,
+        `WHATSAPP:GLOBAL:${normalizedWhatsApp}`
+      )
+    ]);
 
-    db.prepare(
-      `DELETE FROM user_registration_reviews
-       WHERE user_id = ?1`
-    ).bind(userId),
-
-    db.prepare(
-      `DELETE FROM users
-       WHERE user_id = ?1
-         AND account_status = 'DISABLED'`
-    ).bind(userId)
-  ]);
+  return {
+    normalizedName,
+    normalizedCountry,
+    normalizedNationalId,
+    normalizedEmail,
+    normalizedWhatsApp,
+    nationalIdHash,
+    emailHash,
+    whatsappHash
+  };
 }
 
 /**
- * Create a provisional registration.
+ * Find a draft only when every submitted value matches the
+ * same user's original registration.
  *
- * Email uses a temporary 15-minute reservation.
- * National ID and WhatsApp use durable UNVERIFIED claims.
- * Only email OTP verification is enabled.
+ * NULL draft_expires_at is intentionally accepted for legacy
+ * drafts. New drafts always receive a fixed 30-day deadline.
+ */
+async function findExactRegistrationDraft({
+  db,
+  hashes,
+  now
+}) {
+  return db.prepare(
+    `SELECT
+       u.user_id,
+       u.full_name,
+       u.account_status,
+       r.draft_expires_at,
+       r.draft_expired_at,
+       e.identity_id,
+       e.verification_status AS email_status,
+       e.expires_at AS email_expires_at,
+       n.detail_id AS national_id_detail_id,
+       w.detail_id AS whatsapp_detail_id
+     FROM users u
+     INNER JOIN user_registration_reviews r
+       ON r.user_id = u.user_id
+     INNER JOIN user_auth_identities e
+       ON e.user_id = u.user_id
+      AND e.identity_type = 'EMAIL'
+      AND e.identity_scope = 'GLOBAL'
+      AND e.identity_hash = ?4
+     INNER JOIN user_registration_identity_details n
+       ON n.user_id = u.user_id
+      AND n.identity_type = 'NATIONAL_ID'
+      AND n.identity_scope = ?2
+      AND n.identity_hash = ?3
+      AND n.identity_status = 'UNVERIFIED'
+     INNER JOIN user_registration_identity_details w
+       ON w.user_id = u.user_id
+      AND w.identity_type = 'WHATSAPP'
+      AND w.identity_scope = 'GLOBAL'
+      AND w.identity_hash = ?5
+      AND w.identity_status = 'UNVERIFIED'
+     WHERE LOWER(TRIM(u.full_name)) = LOWER(TRIM(?1))
+       AND u.account_status = 'DISABLED'
+       AND u.email IS NULL
+       AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+       AND r.draft_expired_at IS NULL
+       AND (
+         r.draft_expires_at IS NULL
+         OR r.draft_expires_at > ?6
+       )
+       AND e.verification_status IN ('PENDING', 'EXPIRED')
+       AND e.verified_at IS NULL
+     LIMIT 1`
+  ).bind(
+    hashes.normalizedName,
+    hashes.normalizedCountry,
+    hashes.nationalIdHash,
+    hashes.emailHash,
+    hashes.whatsappHash,
+    now
+  ).first();
+}
+
+function draftResponse({
+  userId,
+  identityId,
+  emailStatus = "PENDING",
+  emailExpiresAt,
+  nationalIdDetailId,
+  whatsappDetailId,
+  resumed = false
+}) {
+  return {
+    userId,
+    accountStatus: "DISABLED",
+    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
+    reservationMinutes: REGISTRATION_RESERVATION_MINUTES,
+    identities: {
+      ...(nationalIdDetailId
+        ? {
+            nationalId: {
+              detailId: nationalIdDetailId,
+              status: "UNVERIFIED",
+              expiresAt: null
+            }
+          }
+        : {}),
+      email: {
+        identityId,
+        status: emailStatus,
+        expiresAt: emailExpiresAt
+      },
+      ...(whatsappDetailId
+        ? {
+            whatsapp: {
+              detailId: whatsappDetailId,
+              status: "UNVERIFIED",
+              expiresAt: null
+            }
+          }
+        : {})
+    },
+    nextStep: "REQUEST_EMAIL_OTP",
+    ...(resumed ? { resumed: true } : {})
+  };
+}
+
+/**
+ * Create a new registration draft, or return the existing draft
+ * when the exact same registration is submitted again.
+ *
+ * All five records are inserted in one D1 batch:
+ * users, review, National ID, WhatsApp and email identity.
  */
 export async function createRegistrationDraft({
   db,
@@ -158,40 +304,67 @@ export async function createRegistrationDraft({
     whatsapp
   });
 
-  if (!env.HMAC_SECRET || !env.ENCRYPTION_KEY) {
-    throw new Error(
-      "Registration security secrets are not configured."
-    );
+  requireRegistrationSecrets(env);
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAt = addDays(now, REGISTRATION_RETENTION_DAYS);
+
+  const hashes = await calculateRegistrationHashes({
+    env,
+    fullName,
+    countryCode,
+    nationalId,
+    email,
+    whatsapp
+  });
+
+  // Exact retries return the original draft. This also handles
+  // clients retrying after a network timeout.
+  const existing = await findExactRegistrationDraft({
+    db,
+    hashes,
+    now: nowIso
+  });
+
+  if (existing) {
+    return resumeRegistrationDraft({
+      db,
+      env,
+      fullName,
+      countryCode,
+      nationalId,
+      email,
+      whatsapp
+    });
   }
 
   const userId = crypto.randomUUID();
-  const normalizedName = normalizeFullName(fullName);
-  const normalizedCountry = countryCode.trim().toUpperCase();
-  const normalizedEmail = normalizeDestination("EMAIL", email);
-  const normalizedWhatsApp = normalizeDestination(
-    "WHATSAPP",
-    whatsapp
-  );
-  const normalizedNationalId = normalizeNationalId(nationalId);
+  const emailIdentityId = crypto.randomUUID();
 
   const nationalIdDetail = await prepareDurableIdentity({
     env,
     userId,
     identityType: "NATIONAL_ID",
-    identityValue: normalizedNationalId,
-    countryCode: normalizedCountry
+    identityValue: hashes.normalizedNationalId,
+    countryCode: hashes.normalizedCountry
   });
 
   const whatsappDetail = await prepareDurableIdentity({
     env,
     userId,
     identityType: "WHATSAPP",
-    identityValue: normalizedWhatsApp,
+    identityValue: hashes.normalizedWhatsApp,
     countryCode: null
   });
 
+  const emailEncrypted = await encryptValue(
+    env.ENCRYPTION_KEY,
+    hashes.normalizedEmail
+  );
+
   try {
-    await db.batch([
+    const results = await db.batch([
       db.prepare(
         `INSERT INTO users (
            user_id,
@@ -202,16 +375,27 @@ export async function createRegistrationDraft({
          VALUES (?1, ?2, NULL, 'DISABLED')`
       ).bind(
         userId,
-        normalizedName
+        hashes.normalizedName
       ),
 
       db.prepare(
         `INSERT INTO user_registration_reviews (
            user_id,
-           registration_status
+           registration_status,
+           draft_expires_at,
+           retention_started_at
          )
-         VALUES (?1, 'AWAITING_EMAIL_VERIFICATION')`
-      ).bind(userId),
+         VALUES (
+           ?1,
+           'AWAITING_EMAIL_VERIFICATION',
+           ?2,
+           ?3
+         )`
+      ).bind(
+        userId,
+        expiresAt,
+        nowIso
+      ),
 
       db.prepare(
         `INSERT INTO user_registration_identity_details (
@@ -257,50 +441,77 @@ export async function createRegistrationDraft({
         userId,
         whatsappDetail.identityHash,
         whatsappDetail.encryptedValue
+      ),
+
+      db.prepare(
+        `INSERT INTO user_auth_identities (
+           identity_id,
+           user_id,
+           identity_type,
+           country_code,
+           identity_scope,
+           identity_hash,
+           hash_key_version,
+           encrypted_value,
+           verification_status,
+           expires_at,
+           created_at,
+           updated_at
+         )
+         VALUES (
+           ?1, ?2, 'EMAIL', NULL, 'GLOBAL', ?3, 1, ?4,
+           'PENDING', ?5, ?6, ?6
+         )`
+      ).bind(
+        emailIdentityId,
+        userId,
+        hashes.emailHash,
+        emailEncrypted,
+        expiresAt,
+        nowIso
       )
     ]);
 
-    const emailReservation = await reservePendingIdentity({
-      db,
-      env,
-      userId,
-      identityType: "EMAIL",
-      identityValue: normalizedEmail
-    });
+    const expectedChanges = [1, 1, 1, 1, 1];
 
-    return {
-      userId,
-      accountStatus: "DISABLED",
-      registrationStatus: "AWAITING_EMAIL_VERIFICATION",
-      reservationMinutes: REGISTRATION_RESERVATION_MINUTES,
-      identities: {
-        nationalId: {
-          detailId: nationalIdDetail.detailId,
-          status: "UNVERIFIED",
-          expiresAt: null
-        },
-        email: {
-          identityId: emailReservation.identityId,
-          status: emailReservation.status,
-          expiresAt: emailReservation.expiresAt
-        },
-        whatsapp: {
-          detailId: whatsappDetail.detailId,
-          status: "UNVERIFIED",
-          expiresAt: null
-        }
-      },
-      nextStep: "REQUEST_EMAIL_OTP"
-    };
+    if (
+      results?.length !== expectedChanges.length ||
+      results.some((result, index) =>
+        (result?.meta?.changes ?? 0) !== expectedChanges[index]
+      )
+    ) {
+      throw new Error("Registration draft transaction was incomplete.");
+    }
   } catch (error) {
-    await cleanupFailedRegistration(db, userId);
-
+    // D1 batch is transactional. Do not delete records to
+    // compensate for a failed registration attempt.
     const message = String(error?.message ?? "");
 
     if (
       message.includes("UNIQUE constraint failed") ||
-      message.includes("constraint failed")
+      message.includes("constraint failed") ||
+      message.includes("SQLITE_CONSTRAINT")
     ) {
+      // A concurrent exact retry may have won the unique-index
+      // race. Re-query and return that same draft if it exists.
+      const concurrentDraft = await findExactRegistrationDraft({
+        db,
+        hashes,
+        now: new Date().toISOString()
+      });
+
+      if (concurrentDraft) {
+        return resumeRegistrationDraft({
+          db,
+          env,
+          fullName,
+          countryCode,
+          nationalId,
+          email,
+          whatsapp
+        });
+      }
+
       throw httpError(
         "One of the supplied identities is already registered or reserved.",
         409
@@ -309,19 +520,24 @@ export async function createRegistrationDraft({
 
     throw error;
   }
+
+  return draftResponse({
+    userId,
+    identityId: emailIdentityId,
+    emailStatus: "PENDING",
+    emailExpiresAt: expiresAt,
+    nationalIdDetailId: nationalIdDetail.detailId,
+    whatsappDetailId: whatsappDetail.detailId
+  });
 }
 
 /**
- * Resume an incomplete registration.
+ * Resume an existing draft only.
  *
- * All submitted details must match the original registration.
- * This function never creates a new user or replaces an email.
- *
- * The email must already exist in user_auth_identities for
- * the same user, with PENDING or EXPIRED status.
- *
- * An expired email reservation can be renewed for 15 minutes.
- * Durable National ID and WhatsApp claims are never released.
+ * It never creates a user or replaces the original email identity.
+ * An expired email identity may be renewed in place only while the
+ * associated draft remains eligible. The original identity_id is
+ * preserved.
  */
 export async function resumeRegistrationDraft({
   db,
@@ -340,92 +556,26 @@ export async function resumeRegistrationDraft({
     whatsapp
   });
 
-  if (!env.HMAC_SECRET || !env.ENCRYPTION_KEY) {
-    throw new Error(
-      "Registration security secrets are not configured."
-    );
-  }
+  requireRegistrationSecrets(env);
 
-  const normalizedCountry = countryCode.trim().toUpperCase();
-  const normalizedName = normalizeFullName(fullName);
-  const normalizedNationalId = normalizeNationalId(nationalId);
-  const normalizedEmail = normalizeDestination("EMAIL", email);
-  const normalizedWhatsApp = normalizeDestination(
-    "WHATSAPP",
+  const hashes = await calculateRegistrationHashes({
+    env,
+    fullName,
+    countryCode,
+    nationalId,
+    email,
     whatsapp
-  );
+  });
 
-  const nationalIdHash = await hashValue(
-    env.HMAC_SECRET,
-    `NATIONAL_ID:${normalizedCountry}:${normalizedNationalId}`
-  );
+  const now = new Date();
+  const nowIso = now.toISOString();
 
-  const whatsappHash = await hashValue(
-    env.HMAC_SECRET,
-    `WHATSAPP:GLOBAL:${normalizedWhatsApp}`
-  );
+  const draft = await findExactRegistrationDraft({
+    db,
+    hashes,
+    now: nowIso
+  });
 
-  const emailHash = await hashValue(
-    env.HMAC_SECRET,
-    `EMAIL:GLOBAL:${normalizedEmail}`
-  );
-
-  // Find the original draft only when every submitted identity
-  // belongs to the same user and the review is still awaiting email.
-  //
-  // Name comparison is case-insensitive to support older drafts
-  // whose names were saved before uppercase normalization.
-  const draft = await db.prepare(
-    `SELECT
-       u.user_id
-     FROM users u
-     INNER JOIN user_registration_reviews r
-       ON r.user_id = u.user_id
-     WHERE LOWER(TRIM(u.full_name)) = LOWER(TRIM(?1))
-       AND u.account_status = 'DISABLED'
-       AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
-
-       AND EXISTS (
-         SELECT 1
-         FROM user_registration_identity_details n
-         WHERE n.user_id = u.user_id
-           AND n.identity_type = 'NATIONAL_ID'
-           AND n.identity_scope = ?2
-           AND n.identity_hash = ?3
-           AND n.identity_status = 'UNVERIFIED'
-       )
-
-       AND EXISTS (
-         SELECT 1
-         FROM user_registration_identity_details w
-         WHERE w.user_id = u.user_id
-           AND w.identity_type = 'WHATSAPP'
-           AND w.identity_scope = 'GLOBAL'
-           AND w.identity_hash = ?4
-           AND w.identity_status = 'UNVERIFIED'
-       )
-
-       AND EXISTS (
-         SELECT 1
-         FROM user_auth_identities e
-         WHERE e.user_id = u.user_id
-           AND e.identity_type = 'EMAIL'
-           AND e.identity_scope = 'GLOBAL'
-           AND e.identity_hash = ?5
-           AND e.verification_status IN ('PENDING', 'EXPIRED')
-       )
-
-     LIMIT 1`
-  ).bind(
-    normalizedName,
-    normalizedCountry,
-    nationalIdHash,
-    whatsappHash,
-    emailHash
-  ).first();
-
-  // Use the same generic response for every non-matching case.
-  // Do not reveal whether any particular identity exists.
   if (!draft?.user_id) {
     throw httpError(
       "Unable to resume this registration. Please check the details or contact Admin.",
@@ -433,46 +583,164 @@ export async function resumeRegistrationDraft({
     );
   }
 
-  // Reuse an existing valid reservation or create a fresh
-  // 15-minute reservation if the previous one has expired.
-  // No durable identity or registration record is deleted here.
-  let emailReservation;
-
-  try {
-    emailReservation = await reservePendingIdentity({
-      db,
-      env,
-      userId: draft.user_id,
-      identityType: "EMAIL",
-      identityValue: normalizedEmail
-    });
-  } catch {
-    throw httpError(
-      "Unable to resume this registration. Please check the details or contact Admin.",
-      404
-    );
-  }
-
-  if (emailReservation.status !== "PENDING") {
-    throw httpError(
-      "Unable to resume this registration. Please check the details or contact Admin.",
-      404
-    );
-  }
-
-  return {
+  // Inline expiry check. If this draft has reached its fixed
+  // deadline, it is marked expired and cannot be resumed.
+  const expiryResult = await expireRegistrationDraftIfDue({
+    db,
     userId: draft.user_id,
-    accountStatus: "DISABLED",
-    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
-    reservationMinutes: REGISTRATION_RESERVATION_MINUTES,
-    identities: {
-      email: {
-        identityId: emailReservation.identityId,
-        status: emailReservation.status,
-        expiresAt: emailReservation.expiresAt
-      }
-    },
-    nextStep: "REQUEST_EMAIL_OTP",
+    now: nowIso
+  });
+
+  if (expiryResult.expired) {
+    throw httpError(
+      "This registration draft has expired. Please contact Admin for assistance.",
+      409
+    );
+  }
+
+  // Re-read after lifecycle handling to avoid relying on stale
+  // state if another request changed the reservation concurrently.
+  const current = await db.prepare(
+    `SELECT
+       e.identity_id,
+       e.verification_status,
+       e.expires_at,
+       r.draft_expires_at,
+       r.draft_expired_at
+     FROM user_auth_identities e
+     INNER JOIN user_registration_reviews r
+       ON r.user_id = e.user_id
+     INNER JOIN users u
+       ON u.user_id = e.user_id
+     WHERE e.identity_id = ?1
+       AND e.user_id = ?2
+       AND e.identity_type = 'EMAIL'
+       AND e.identity_scope = 'GLOBAL'
+       AND e.identity_hash = ?3
+       AND e.verification_status IN ('PENDING', 'EXPIRED')
+       AND e.verified_at IS NULL
+       AND u.account_status = 'DISABLED'
+       AND u.email IS NULL
+       AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+       AND r.draft_expired_at IS NULL
+       AND (
+         r.draft_expires_at IS NULL
+         OR r.draft_expires_at > ?4
+       )
+     LIMIT 1`
+  ).bind(
+    draft.identity_id,
+    draft.user_id,
+    hashes.emailHash,
+    nowIso
+  ).first();
+
+  if (!current) {
+    throw httpError(
+      "Unable to resume this registration. Please check the details or contact Admin.",
+      404
+    );
+  }
+
+  if (
+    current.verification_status === "PENDING" &&
+    current.expires_at &&
+    current.expires_at > nowIso
+  ) {
+    return draftResponse({
+      userId: draft.user_id,
+      identityId: current.identity_id,
+      emailStatus: "PENDING",
+      emailExpiresAt: current.expires_at,
+      nationalIdDetailId: draft.national_id_detail_id,
+      whatsappDetailId: draft.whatsapp_detail_id,
+      resumed: true
+    });
+  }
+
+  const renewedExpiry = current.draft_expires_at
+    ? current.draft_expires_at
+    : addDays(now, REGISTRATION_RETENTION_DAYS);
+
+  // For a new draft, the email identity and draft share the same
+  // expiry. For a legacy draft with NULL draft_expires_at, renew
+  // the original identity for 30 days without backfilling the
+  // legacy draft's lifecycle columns.
+  const renewed = await db.prepare(
+    `UPDATE user_auth_identities
+     SET
+       verification_status = 'PENDING',
+       expires_at = ?1,
+       encrypted_value = encrypted_value,
+       updated_at = ?2
+     WHERE identity_id = ?3
+       AND user_id = ?4
+       AND identity_type = 'EMAIL'
+       AND identity_scope = 'GLOBAL'
+       AND identity_hash = ?5
+       AND verification_status = 'EXPIRED'
+       AND verified_at IS NULL
+       AND EXISTS (
+         SELECT 1
+         FROM user_registration_reviews r
+         WHERE r.user_id = ?4
+           AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+           AND r.draft_expired_at IS NULL
+           AND (
+             r.draft_expires_at IS NULL
+             OR r.draft_expires_at > ?2
+           )
+       )
+     RETURNING identity_id, expires_at`
+  ).bind(
+    renewedExpiry,
+    nowIso,
+    current.identity_id,
+    draft.user_id,
+    hashes.emailHash
+  ).first();
+
+  if (!renewed) {
+    // Another concurrent resume may have renewed the same row.
+    const latest = await db.prepare(
+      `SELECT identity_id, expires_at
+       FROM user_auth_identities
+       WHERE identity_id = ?1
+         AND user_id = ?2
+         AND verification_status = 'PENDING'
+         AND expires_at > ?3
+       LIMIT 1`
+    ).bind(
+      current.identity_id,
+      draft.user_id,
+      nowIso
+    ).first();
+
+    if (!latest) {
+      throw httpError(
+        "Unable to resume this registration. Please check the details or contact Admin.",
+        409
+      );
+    }
+
+    return draftResponse({
+      userId: draft.user_id,
+      identityId: latest.identity_id,
+      emailStatus: "PENDING",
+      emailExpiresAt: latest.expires_at,
+      nationalIdDetailId: draft.national_id_detail_id,
+      whatsappDetailId: draft.whatsapp_detail_id,
+      resumed: true
+    });
+  }
+
+  return draftResponse({
+    userId: draft.user_id,
+    identityId: renewed.identity_id,
+    emailStatus: "PENDING",
+    emailExpiresAt: renewed.expires_at,
+    nationalIdDetailId: draft.national_id_detail_id,
+    whatsappDetailId: draft.whatsapp_detail_id,
     resumed: true
-  };
+  });
 }
