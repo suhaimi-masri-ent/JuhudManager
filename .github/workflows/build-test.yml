@@ -38,6 +38,8 @@ jobs:
         run: |
           node --check web/assets/js/api.js
           node --check web/assets/js/registration.js
+          node --check web/assets/js/dashboard.js
+          node --check web/assets/js/super-admin-registration-settings.js
 
       - name: Run unit tests
         run: npm test
