@@ -18,6 +18,7 @@ import { handleSuperAdminCountryRequest } from "./routes/super-admin-countries.j
 import { handleSuperAdminCountryAdminRequest } from "./routes/super-admin-country-admins.js";
 import { handleSuperAdminUserRequest } from "./routes/super-admin-users.js";
 import { handleSuperAdminAuditTrailRequest } from "./routes/super-admin-audit-trail.js";
+import { handleSuperAdminRegistrationSettingsRequest } from "./routes/super-admin-registration-settings.js";
 
 import { cleanupExpiredRateLimits } from "./lib/rate-limit.js";
 import { cleanupExpiredRegistrationDrafts } from "./auth/registration-lifecycle.js";
@@ -151,6 +152,14 @@ export default {
 
         if (!response) {
           response = await handleSuperAdminAuditTrailRequest(
+            request,
+            env,
+            url
+          );
+        }
+
+        if (!response) {
+          response = await handleSuperAdminRegistrationSettingsRequest(
             request,
             env,
             url
