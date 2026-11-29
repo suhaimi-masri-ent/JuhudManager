@@ -598,6 +598,35 @@ export async function resumeRegistrationDraft({
     );
   }
 
+  
+  await db.prepare(
+    `UPDATE user_auth_identities
+     SET
+       verification_status = 'EXPIRED',
+       updated_at = ?1
+     WHERE identity_id = ?2
+       AND user_id = ?3
+       AND identity_type = 'EMAIL'
+       AND verification_status = 'PENDING'
+       AND expires_at <= ?1
+       AND EXISTS (
+         SELECT 1
+         FROM user_registration_reviews r
+         WHERE r.user_id = ?3
+           AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+           AND r.draft_expired_at IS NULL
+           AND (
+             r.draft_expires_at IS NULL
+             OR r.draft_expires_at > ?1
+           )
+       )`
+  ).bind(
+    nowIso,
+    draft.identity_id,
+    draft.user_id
+  ).run();
+
+
   // Re-read after lifecycle handling to avoid relying on stale
   // state if another request changed the reservation concurrently.
   const current = await db.prepare(
