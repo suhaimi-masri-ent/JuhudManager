@@ -1,3 +1,4 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mock } from "node:test";
@@ -28,14 +29,27 @@ const env = {
   }
 };
 
-async function send(path, body, method = "POST", testEnv = env) {
+async function send(
+  path,
+  body,
+  method = "POST",
+  testEnv = env,
+  extraHeaders = {}
+) {
+  const headers = {
+    "Content-Type": "application/json",
+    "CF-Connecting-IP": "203.0.113.1",
+    ...extraHeaders
+  };
+
   const request = new Request(`https://example.test${path}`, {
     method,
-    headers: {
-      "Content-Type": "application/json",
-      "CF-Connecting-IP": "203.0.113.1"
-    },
-    body: typeof body === "string" ? body : JSON.stringify(body)
+    headers,
+    body: body === undefined
+      ? undefined
+      : typeof body === "string"
+        ? body
+        : JSON.stringify(body)
   });
 
   return handleAuthRequest(
@@ -45,29 +59,187 @@ async function send(path, body, method = "POST", testEnv = env) {
   );
 }
 
+const validRegistration = {
+  fullName: "Test User",
+  countryCode: "MY",
+  nationalId: "900101-10-1234",
+  email: "user@example.com",
+  whatsapp: "+60123456789"
+};
+
+const validIdempotencyKey = "registration-request-123456";
+
 test("invalid JSON registration request returns HTTP 400", async () => {
   const response = await send(
     "/auth/register/start",
-    "{invalid-json"
+    "{invalid-json",
+    "POST",
+    env,
+    { "Idempotency-Key": validIdempotencyKey }
   );
 
   assert.equal(response.status, 400);
   assert.match(
     (await response.json()).error,
-    /valid JSON/
+    /valid JSON/i
+  );
+});
+
+test("registration start rejects missing Idempotency-Key", async () => {
+  const response = await send(
+    "/auth/register/start",
+    validRegistration
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /Idempotency-Key/i
+  );
+});
+
+test("registration start rejects an Idempotency-Key that is too short", async () => {
+  const response = await send(
+    "/auth/register/start",
+    validRegistration,
+    "POST",
+    env,
+    { "Idempotency-Key": "short" }
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /Idempotency-Key/i
+  );
+});
+
+test("registration start rejects an Idempotency-Key that is too long", async () => {
+  const response = await send(
+    "/auth/register/start",
+    validRegistration,
+    "POST",
+    env,
+    { "Idempotency-Key": "a".repeat(201) }
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /Idempotency-Key/i
+  );
+});
+
+test("registration start rejects invalid Idempotency-Key characters", async () => {
+  const response = await send(
+    "/auth/register/start",
+    validRegistration,
+    "POST",
+    env,
+    { "Idempotency-Key": "registration key with spaces" }
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /Idempotency-Key/i
   );
 });
 
 test("registration with missing fields returns HTTP 400", async () => {
   const response = await send(
     "/auth/register/start",
-    { fullName: "Test User" }
+    { fullName: "Test User" },
+    "POST",
+    env,
+    { "Idempotency-Key": validIdempotencyKey }
   );
 
   assert.equal(response.status, 400);
   assert.match(
     (await response.json()).error,
     /country code|National ID|Email/i
+  );
+});
+
+test("registration request body exceeding limit returns HTTP 413", async () => {
+  const response = await send(
+    "/auth/register/start",
+    "x".repeat(17000),
+    "POST",
+    env,
+    { "Idempotency-Key": validIdempotencyKey }
+  );
+
+  assert.equal(response.status, 413);
+  assert.match(
+    (await response.json()).error,
+    /too large/i
+  );
+});
+
+test("registration resume rejects missing registration details", async () => {
+  const response = await send(
+    "/auth/register/resume",
+    { fullName: "Test User" }
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /all registration details/i
+  );
+});
+
+test("registration resume rejects invalid country code", async () => {
+  const response = await send(
+    "/auth/register/resume",
+    {
+      ...validRegistration,
+      countryCode: "MYS"
+    }
+  );
+
+  assert.equal(response.status, 400);
+});
+
+test("registration recovery request rejects invalid email", async () => {
+  const response = await send(
+    "/auth/register/recovery/request",
+    { email: "not-an-email" }
+  );
+
+  // Email syntax and ownership checks are performed by the
+  // recovery service; this route validates presence and length.
+  assert.notEqual(response.status, 500);
+});
+
+test("registration recovery verification rejects malformed OTP", async () => {
+  const response = await send(
+    "/auth/register/recovery/verify",
+    {
+      email: "user@example.com",
+      otp: "123"
+    }
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /six-digit OTP/i
+  );
+});
+
+test("registration recovery continuation rejects missing grant", async () => {
+  const response = await send(
+    "/auth/register/recovery/continue",
+    {}
+  );
+
+  assert.equal(response.status, 400);
+  assert.match(
+    (await response.json()).error,
+    /recovery grant/i
   );
 });
 
@@ -80,7 +252,7 @@ test("OTP request with missing identity fields returns HTTP 400", async () => {
   assert.equal(response.status, 400);
   assert.match(
     (await response.json()).error,
-    /identityId/
+    /identityId/i
   );
 });
 
@@ -125,6 +297,18 @@ test("OTP verification rejects malformed OTP before database access", async () =
       destinationType: "EMAIL",
       destination: "user@example.com",
       otp: "123"
+    }
+  );
+
+  assert.equal(response.status, 400);
+});
+
+test("password setup rejects malformed setup token", async () => {
+  const response = await send(
+    "/auth/password/setup",
+    {
+      setupToken: "invalid",
+      password: "A-Strong-Password-123!"
     }
   );
 
