@@ -17,6 +17,29 @@ import {
   expireRegistrationDraftIfDue
 } from "../registration-lifecycle.js";
 
+function maskNationalId(value) {
+  const normalized = String(value ?? "").replace(/\s/g, "");
+
+  if (!normalized) return "Not available";
+
+  return (
+    "*".repeat(Math.max(0, normalized.length - 4)) +
+    normalized.slice(-4)
+  );
+}
+
+function maskWhatsApp(value) {
+  const normalized = String(value ?? "").replace(/\s/g, "");
+
+  if (normalized.length <= 4) return "****";
+
+  return (
+    normalized.slice(0, 3) +
+    "*".repeat(Math.min(normalized.length - 5, 8)) +
+    normalized.slice(-2)
+  );
+}
+
 export async function continueRegistrationRecovery({
   db,
   env,
@@ -51,7 +74,9 @@ export async function continueRegistrationRecovery({
        i.verification_status,
        u.full_name,
        r.registration_status,
-       r.draft_expires_at
+       r.draft_expires_at,
+       n.encrypted_value AS national_id_encrypted,
+       w.encrypted_value AS whatsapp_encrypted
      FROM registration_recovery_grants g
      INNER JOIN registration_draft_email_claims c
        ON c.claim_id = g.claim_id
@@ -63,6 +88,14 @@ export async function continueRegistrationRecovery({
        ON u.user_id = c.user_id
      INNER JOIN user_registration_reviews r
        ON r.user_id = c.user_id
+     INNER JOIN user_registration_identity_details n
+       ON n.user_id = c.user_id
+      AND n.identity_type = 'NATIONAL_ID'
+      AND n.identity_status = 'UNVERIFIED'
+     INNER JOIN user_registration_identity_details w
+       ON w.user_id = c.user_id
+      AND w.identity_type = 'WHATSAPP'
+      AND w.identity_status = 'UNVERIFIED'
      WHERE g.token_hash = ?1
        AND g.consumed_at IS NULL
        AND g.invalidated_at IS NULL
@@ -190,10 +223,24 @@ export async function continueRegistrationRecovery({
     );
   }
 
-  const originalEmail = await decryptValue(
-    env.ENCRYPTION_KEY,
-    grant.encrypted_value
-  );
+  const [
+    originalEmail,
+    originalNationalId,
+    originalWhatsApp
+  ] = await Promise.all([
+    decryptValue(
+      env.ENCRYPTION_KEY,
+      grant.encrypted_value
+    ),
+    decryptValue(
+      env.ENCRYPTION_KEY,
+      grant.national_id_encrypted
+    ),
+    decryptValue(
+      env.ENCRYPTION_KEY,
+      grant.whatsapp_encrypted
+    )
+  ]);
 
   return {
     resumed: true,
@@ -208,6 +255,12 @@ export async function continueRegistrationRecovery({
     },
     fullName: {
       masked: maskName(grant.full_name)
+    },
+    nationalId: {
+      masked: maskNationalId(originalNationalId)
+    },
+    whatsapp: {
+      masked: maskWhatsApp(originalWhatsApp)
     },
     nextStep: "REQUEST_EMAIL_OTP"
   };
