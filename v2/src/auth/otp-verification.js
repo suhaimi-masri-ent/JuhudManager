@@ -13,6 +13,10 @@ import {
   requireOtpSecrets
 } from "./otp-common.js";
 
+import {
+  expireRegistrationDraftIfDue
+} from "./registration-lifecycle.js";
+
 export async function verifyRegistrationOtp({
   db,
   env,
@@ -31,6 +35,18 @@ export async function verifyRegistrationOtp({
 
   if (!/^\d{6}$/.test(String(otp ?? ""))) {
     throw httpError("A six-digit OTP is required.", 400);
+  }
+
+  const lifecycle = await expireRegistrationDraftIfDue({
+    db,
+    userId
+  });
+
+  if (lifecycle.expired) {
+    throw httpError(
+      "This registration draft has expired. Please contact Admin for assistance.",
+      409
+    );
   }
 
   const normalized = normalizeEmail(destination);
@@ -103,6 +119,11 @@ export async function verifyRegistrationOtp({
        AND u.account_status = 'DISABLED'
        AND u.email IS NULL
        AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+       AND r.draft_expired_at IS NULL
+       AND (
+         r.draft_expires_at IS NULL
+         OR r.draft_expires_at > ?4
+       )
      LIMIT 1`
   ).bind(
     identityId,
@@ -117,9 +138,6 @@ export async function verifyRegistrationOtp({
       409
     );
   }
-
-  // Prevent an email already owned by another account
-  // from being assigned to this registration draft.
 
   const existingEmailOwner = await db.prepare(
     `SELECT user_id
@@ -267,6 +285,8 @@ export async function verifyRegistrationOtp({
       ),
 
       // 3. Move registration into Admin review.
+      // The draft expiry guard is repeated here so that a
+      // deadline crossed during verification cannot complete.
       db.prepare(
         `UPDATE user_registration_reviews
          SET
@@ -276,6 +296,11 @@ export async function verifyRegistrationOtp({
            AND registration_status = 'AWAITING_EMAIL_VERIFICATION'
            AND reviewed_by IS NULL
            AND reviewed_at IS NULL
+           AND draft_expired_at IS NULL
+           AND (
+             draft_expires_at IS NULL
+             OR draft_expires_at > ?1
+           )
            AND EXISTS (
              SELECT 1
              FROM users
@@ -388,4 +413,3 @@ export async function verifyRegistrationOtp({
     nextStep: "SET_PASSWORD"
   };
 }
-
