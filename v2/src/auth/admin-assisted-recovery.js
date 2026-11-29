@@ -84,7 +84,8 @@ function validateApprovalInput({
   }
 }
 
-function eligibleRecoverySql(userPlaceholder) {
+
+function eligibleRecoverySql(userPlaceholder, timePlaceholder) {
   return `
     EXISTS (
       SELECT 1
