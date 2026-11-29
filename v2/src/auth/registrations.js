@@ -9,9 +9,9 @@ import {
   expireRegistrationDraftIfDue
 } from "./registration-lifecycle.js";
 
-const REGISTRATION_RETENTION_DAYS = 30;
-const REGISTRATION_RESERVATION_MINUTES =
-  REGISTRATION_RETENTION_DAYS * 24 * 60;
+const DEFAULT_RETENTION_DAYS = 30;
+const RESERVATION_MINUTES = 15;
+const IDEMPOTENCY_HOURS = 24;
 
 function httpError(message, status) {
   const error = new Error(message);
@@ -21,11 +21,9 @@ function httpError(message, status) {
 
 function normalizeNationalId(value) {
   const normalized = String(value ?? "").trim().toUpperCase();
-
   if (!normalized || normalized.length > 100) {
     throw httpError("A valid National ID is required.", 400);
   }
-
   return normalized;
 }
 
@@ -52,21 +50,13 @@ function validateRegistrationInput({
     typeof countryCode !== "string" ||
     !/^[A-Za-z]{2}$/.test(countryCode.trim())
   ) {
-    throw httpError(
-      "A valid two-letter issuing country code is required.",
-      400
-    );
+    throw httpError("A valid two-letter issuing country code is required.", 400);
   }
 
   normalizeNationalId(nationalId);
 
   try {
     normalizeDestination("EMAIL", email);
-  } catch (error) {
-    throw httpError(error.message, 400);
-  }
-
-  try {
     normalizeDestination("WHATSAPP", whatsapp);
   } catch (error) {
     throw httpError(error.message, 400);
@@ -75,26 +65,42 @@ function validateRegistrationInput({
 
 function requireRegistrationSecrets(env) {
   if (!env?.HMAC_SECRET || !env?.ENCRYPTION_KEY) {
-    throw new Error(
-      "Registration security secrets are not configured."
-    );
+    throw new Error("Registration security secrets are not configured.");
   }
 }
 
+function addSeconds(date, seconds) {
+  return new Date(date.getTime() + seconds * 1000).toISOString();
+}
+
 function addDays(date, days) {
-  return new Date(
-    date.getTime() + days * 24 * 60 * 60 * 1000
-  ).toISOString();
+  return addSeconds(date, days * 86400);
 }
 
 function isUniqueConstraintError(error) {
   const message = String(error?.message ?? "");
-
   return (
     message.includes("UNIQUE constraint failed") ||
     message.includes("constraint failed") ||
     message.includes("SQLITE_CONSTRAINT")
   );
+}
+
+async function getRetentionDays(db) {
+  const row = await db.prepare(
+    `SELECT setting_value
+     FROM registration_lifecycle_settings
+     WHERE setting_key = 'draft_retention_days'
+     LIMIT 1`
+  ).first();
+
+  const value = Number(row?.setting_value ?? DEFAULT_RETENTION_DAYS);
+
+  if (!Number.isInteger(value) || value < 1 || value > 365) {
+    throw new Error("Registration draft retention setting is invalid.");
+  }
+
+  return value;
 }
 
 async function prepareDurableIdentity({
@@ -126,9 +132,7 @@ async function prepareDurableIdentity({
     detailId: crypto.randomUUID(),
     userId,
     identityType,
-    countryCode: identityType === "NATIONAL_ID"
-      ? countryCode
-      : null,
+    countryCode: identityType === "NATIONAL_ID" ? countryCode : null,
     identityScope,
     identityHash,
     encryptedValue
@@ -147,26 +151,26 @@ async function calculateRegistrationHashes({
   const normalizedCountry = countryCode.trim().toUpperCase();
   const normalizedNationalId = normalizeNationalId(nationalId);
   const normalizedEmail = normalizeDestination("EMAIL", email);
-  const normalizedWhatsApp = normalizeDestination(
-    "WHATSAPP",
-    whatsapp
-  );
+  const normalizedWhatsApp = normalizeDestination("WHATSAPP", whatsapp);
 
-  const [nationalIdHash, emailHash, whatsappHash] =
-    await Promise.all([
-      hashValue(
-        env.HMAC_SECRET,
-        `NATIONAL_ID:${normalizedCountry}:${normalizedNationalId}`
-      ),
-      hashValue(
-        env.HMAC_SECRET,
-        `EMAIL:GLOBAL:${normalizedEmail}`
-      ),
-      hashValue(
-        env.HMAC_SECRET,
-        `WHATSAPP:GLOBAL:${normalizedWhatsApp}`
-      )
-    ]);
+  const [
+    nationalIdHash,
+    emailHash,
+    whatsappHash
+  ] = await Promise.all([
+    hashValue(
+      env.HMAC_SECRET,
+      `NATIONAL_ID:${normalizedCountry}:${normalizedNationalId}`
+    ),
+    hashValue(
+      env.HMAC_SECRET,
+      `EMAIL:GLOBAL:${normalizedEmail}`
+    ),
+    hashValue(
+      env.HMAC_SECRET,
+      `WHATSAPP:GLOBAL:${normalizedWhatsApp}`
+    )
+  ]);
 
   return {
     normalizedName,
@@ -180,17 +184,33 @@ async function calculateRegistrationHashes({
   };
 }
 
-/**
- * Find a draft only when every submitted value matches the
- * same user's original registration.
- *
- * NULL draft_expires_at is intentionally accepted for legacy
- * drafts. New drafts always receive a fixed 30-day deadline.
- */
-async function findExactRegistrationDraft({
-  db,
-  hashes
-}) {
+async function createRequestFingerprint(env, hashes) {
+  const canonical = [
+    hashes.normalizedName,
+    hashes.normalizedCountry,
+    hashes.nationalIdHash,
+    hashes.emailHash,
+    hashes.whatsappHash
+  ].join("|");
+
+  return hashValue(env.HMAC_SECRET, `REGISTRATION_START:v1:${canonical}`);
+}
+
+async function findIdempotencyRecord(db, keyHash) {
+  return db.prepare(
+    `SELECT
+       idempotency_key_hash,
+       request_fingerprint_hash,
+       user_id,
+       expires_at
+     FROM registration_start_idempotency
+     WHERE idempotency_key_hash = ?1
+       AND expires_at > ?2
+     LIMIT 1`
+  ).bind(keyHash, new Date().toISOString()).first();
+}
+
+async function findExactRegistrationDraft({ db, hashes }) {
   return db.prepare(
     `SELECT
        u.user_id,
@@ -258,42 +278,33 @@ function draftResponse({
     userId,
     accountStatus: "DISABLED",
     registrationStatus: "AWAITING_EMAIL_VERIFICATION",
-    reservationMinutes: REGISTRATION_RESERVATION_MINUTES,
+    reservationMinutes: RESERVATION_MINUTES,
     identities: {
-      ...(nationalIdDetailId
-        ? {
-            nationalId: {
-              detailId: nationalIdDetailId,
-              status: "UNVERIFIED",
-              expiresAt: null
-            }
-          }
-        : {}),
+      ...(nationalIdDetailId ? {
+        nationalId: {
+          detailId: nationalIdDetailId,
+          status: "UNVERIFIED",
+          expiresAt: null
+        }
+      } : {}),
       email: {
         identityId,
         status: emailStatus,
         expiresAt: emailExpiresAt
       },
-      ...(whatsappDetailId
-        ? {
-            whatsapp: {
-              detailId: whatsappDetailId,
-              status: "UNVERIFIED",
-              expiresAt: null
-            }
-          }
-        : {})
+      ...(whatsappDetailId ? {
+        whatsapp: {
+          detailId: whatsappDetailId,
+          status: "UNVERIFIED",
+          expiresAt: null
+        }
+      } : {})
     },
     nextStep: "REQUEST_EMAIL_OTP",
     ...(resumed ? { resumed: true } : {})
   };
 }
 
-/**
- * Check whether an email is already attached to an existing
- * account. Pending registration drafts are handled separately
- * by findExactRegistrationDraft and identity reservations.
- */
 async function findExistingEmailOwner(db, normalizedEmail) {
   return db.prepare(
     `SELECT user_id
@@ -304,13 +315,142 @@ async function findExistingEmailOwner(db, normalizedEmail) {
   ).bind(normalizedEmail).first();
 }
 
-/**
- * Create a new registration draft, or return the existing draft
- * when the exact same registration is submitted again.
- *
- * All five records are inserted in one D1 batch:
- * users, review, National ID, WhatsApp and email identity.
- */
+async function findClaim(db, userId, identityId) {
+  return db.prepare(
+    `SELECT claim_id, claim_status, expires_at
+     FROM registration_draft_email_claims
+     WHERE user_id = ?1
+       AND identity_id = ?2
+     ORDER BY created_at DESC
+     LIMIT 1`
+  ).bind(userId, identityId).first();
+}
+
+async function ensureEmailClaim({
+  db,
+  userId,
+  identityId,
+  emailHash,
+  retentionStartedAt,
+  draftExpiresAt
+}) {
+  const existing = await findClaim(db, userId, identityId);
+
+  if (existing) {
+    if (
+      existing.claim_status !== "ACTIVE" ||
+      existing.expires_at <= retentionStartedAt
+    ) {
+      throw httpError(
+        "The registration email claim is no longer active.",
+        409
+      );
+    }
+
+    return existing.claim_id;
+  }
+
+  const claimId = crypto.randomUUID();
+
+  await db.prepare(
+    `INSERT INTO registration_draft_email_claims (
+       claim_id,
+       user_id,
+       identity_id,
+       email_hash,
+       hash_key_version,
+       claim_status,
+       retention_started_at,
+       expires_at
+     )
+     SELECT
+       ?1, ?2, ?3, ?4, 1, 'ACTIVE', ?5, ?6
+     WHERE EXISTS (
+       SELECT 1
+       FROM user_auth_identities
+       WHERE identity_id = ?3
+         AND user_id = ?2
+         AND identity_type = 'EMAIL'
+         AND identity_scope = 'GLOBAL'
+         AND identity_hash = ?4
+         AND verified_at IS NULL
+     )`
+  ).bind(
+    claimId,
+    userId,
+    identityId,
+    emailHash,
+    retentionStartedAt,
+    draftExpiresAt
+  ).run();
+
+  const claim = await findClaim(db, userId, identityId);
+
+  if (!claim || claim.claim_status !== "ACTIVE") {
+    throw httpError("Unable to reserve the registration email.", 409);
+  }
+
+  return claim.claim_id;
+}
+
+async function storeIdempotencyRecord({
+  db,
+  keyHash,
+  fingerprintHash,
+  userId,
+  now
+}) {
+  await db.prepare(
+    `INSERT INTO registration_start_idempotency (
+       idempotency_id,
+       idempotency_key_hash,
+       request_fingerprint_hash,
+       user_id,
+       created_at,
+       expires_at
+     )
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+  ).bind(
+    crypto.randomUUID(),
+    keyHash,
+    fingerprintHash,
+    userId,
+    now,
+    addSeconds(new Date(now), IDEMPOTENCY_HOURS * 3600)
+  ).run();
+}
+
+async function getDraftByUserId(db, userId) {
+  return db.prepare(
+    `SELECT
+       u.user_id,
+       e.identity_id,
+       e.verification_status AS email_status,
+       e.expires_at AS email_expires_at,
+       n.detail_id AS national_id_detail_id,
+       w.detail_id AS whatsapp_detail_id
+     FROM users u
+     INNER JOIN user_registration_reviews r
+       ON r.user_id = u.user_id
+     INNER JOIN user_auth_identities e
+       ON e.user_id = u.user_id
+      AND e.identity_type = 'EMAIL'
+      AND e.identity_scope = 'GLOBAL'
+     LEFT JOIN user_registration_identity_details n
+       ON n.user_id = u.user_id
+      AND n.identity_type = 'NATIONAL_ID'
+     LEFT JOIN user_registration_identity_details w
+       ON w.user_id = u.user_id
+      AND w.identity_type = 'WHATSAPP'
+     WHERE u.user_id = ?1
+       AND u.account_status = 'DISABLED'
+       AND u.email IS NULL
+       AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+       AND r.draft_expired_at IS NULL
+     LIMIT 1`
+  ).bind(userId).first();
+}
+
 export async function createRegistrationDraft({
   db,
   env,
@@ -318,7 +458,8 @@ export async function createRegistrationDraft({
   countryCode,
   nationalId,
   email,
-  whatsapp
+  whatsapp,
+  idempotencyKey
 }) {
   validateRegistrationInput({
     fullName,
@@ -330,9 +471,19 @@ export async function createRegistrationDraft({
 
   requireRegistrationSecrets(env);
 
+  if (
+    idempotencyKey !== undefined &&
+    (
+      typeof idempotencyKey !== "string" ||
+      idempotencyKey.length < 16 ||
+      idempotencyKey.length > 200
+    )
+  ) {
+    throw httpError("A valid Idempotency-Key is required.", 400);
+  }
+
   const now = new Date();
   const nowIso = now.toISOString();
-  const expiresAt = addDays(now, REGISTRATION_RETENTION_DAYS);
 
   const hashes = await calculateRegistrationHashes({
     env,
@@ -343,15 +494,51 @@ export async function createRegistrationDraft({
     whatsapp
   });
 
-  // Exact retries return the original draft. This also handles
-  // clients retrying after a network timeout.
-  const existing = await findExactRegistrationDraft({
-    db,
-    hashes
-  });
+  const fingerprintHash = await createRequestFingerprint(env, hashes);
+
+  let keyHash = null;
+
+  if (idempotencyKey) {
+    keyHash = await hashValue(
+      env.HMAC_SECRET,
+      `REGISTRATION_IDEMPOTENCY:v1:${idempotencyKey}`
+    );
+
+    const previous = await findIdempotencyRecord(db, keyHash);
+
+    if (previous) {
+      if (previous.request_fingerprint_hash !== fingerprintHash) {
+        throw httpError(
+          "This Idempotency-Key was already used for different registration details.",
+          409
+        );
+      }
+
+      const previousDraft = await getDraftByUserId(db, previous.user_id);
+
+      if (!previousDraft) {
+        throw httpError(
+          "The original registration can no longer be resumed.",
+          409
+        );
+      }
+
+      return draftResponse({
+        userId: previousDraft.user_id,
+        identityId: previousDraft.identity_id,
+        emailStatus: previousDraft.email_status,
+        emailExpiresAt: previousDraft.email_expires_at,
+        nationalIdDetailId: previousDraft.national_id_detail_id,
+        whatsappDetailId: previousDraft.whatsapp_detail_id,
+        resumed: true
+      });
+    }
+  }
+
+  const existing = await findExactRegistrationDraft({ db, hashes });
 
   if (existing) {
-    return resumeRegistrationDraft({
+    const resumed = await resumeRegistrationDraft({
       db,
       env,
       fullName,
@@ -360,10 +547,24 @@ export async function createRegistrationDraft({
       email,
       whatsapp
     });
+
+    if (keyHash) {
+      try {
+        await storeIdempotencyRecord({
+          db,
+          keyHash,
+          fingerprintHash,
+          userId: resumed.userId,
+          now: nowIso
+        });
+      } catch (error) {
+        if (!isUniqueConstraintError(error)) throw error;
+      }
+    }
+
+    return resumed;
   }
 
-  // Do not allow an email already attached to another account
-  // to be used for a new registration.
   const existingEmailOwner = await findExistingEmailOwner(
     db,
     hashes.normalizedEmail
@@ -375,6 +576,13 @@ export async function createRegistrationDraft({
       409
     );
   }
+
+  const retentionDays = await getRetentionDays(db);
+  const draftExpiresAt = addDays(now, retentionDays);
+  const emailReservationExpiresAt = addSeconds(
+    now,
+    RESERVATION_MINUTES * 60
+  );
 
   const userId = crypto.randomUUID();
   const emailIdentityId = crypto.randomUUID();
@@ -400,131 +608,189 @@ export async function createRegistrationDraft({
     hashes.normalizedEmail
   );
 
-  try {
-    const results = await db.batch([
-      db.prepare(
-        `INSERT INTO users (
-           user_id,
-           full_name,
-           email,
-           account_status
-         )
-         VALUES (?1, ?2, NULL, 'DISABLED')`
-      ).bind(
-        userId,
-        hashes.normalizedName
-      ),
+  const claimId = crypto.randomUUID();
+  const idempotencyId = keyHash ? crypto.randomUUID() : null;
+  const idempotencyExpiresAt = addSeconds(
+    now,
+    IDEMPOTENCY_HOURS * 3600
+  );
 
-      db.prepare(
-        `INSERT INTO user_registration_reviews (
-           user_id,
-           registration_status,
-           draft_expires_at,
-           retention_started_at
-         )
-         VALUES (
-           ?1,
-           'AWAITING_EMAIL_VERIFICATION',
-           ?2,
-           ?3
-         )`
-      ).bind(
-        userId,
-        expiresAt,
-        nowIso
-      ),
+  const statements = [
+    db.prepare(
+      `INSERT INTO users (
+         user_id,
+         full_name,
+         email,
+         account_status
+       )
+       VALUES (?1, ?2, NULL, 'DISABLED')`
+    ).bind(userId, hashes.normalizedName),
 
-      db.prepare(
-        `INSERT INTO user_registration_identity_details (
-           detail_id,
-           user_id,
-           identity_type,
-           country_code,
-           identity_scope,
-           identity_hash,
-           hash_key_version,
-           encrypted_value,
-           identity_status
-         )
-         VALUES (
-           ?1, ?2, 'NATIONAL_ID', ?3, ?4, ?5, 1, ?6, 'UNVERIFIED'
-         )`
-      ).bind(
-        nationalIdDetail.detailId,
-        userId,
-        nationalIdDetail.countryCode,
-        nationalIdDetail.identityScope,
-        nationalIdDetail.identityHash,
-        nationalIdDetail.encryptedValue
-      ),
+    db.prepare(
+      `INSERT INTO user_registration_reviews (
+         user_id,
+         registration_status,
+         draft_expires_at,
+         retention_started_at
+       )
+       VALUES (?1, 'AWAITING_EMAIL_VERIFICATION', ?2, ?3)`
+    ).bind(userId, draftExpiresAt, nowIso),
 
-      db.prepare(
-        `INSERT INTO user_registration_identity_details (
-           detail_id,
-           user_id,
-           identity_type,
-           country_code,
-           identity_scope,
-           identity_hash,
-           hash_key_version,
-           encrypted_value,
-           identity_status
-         )
-         VALUES (
-           ?1, ?2, 'WHATSAPP', NULL, 'GLOBAL', ?3, 1, ?4, 'UNVERIFIED'
-         )`
-      ).bind(
-        whatsappDetail.detailId,
-        userId,
-        whatsappDetail.identityHash,
-        whatsappDetail.encryptedValue
-      ),
+    db.prepare(
+      `INSERT INTO user_registration_identity_details (
+         detail_id,
+         user_id,
+         identity_type,
+         country_code,
+         identity_scope,
+         identity_hash,
+         hash_key_version,
+         encrypted_value,
+         identity_status
+       )
+       VALUES (?1, ?2, 'NATIONAL_ID', ?3, ?4, ?5, 1, ?6, 'UNVERIFIED')`
+    ).bind(
+      nationalIdDetail.detailId,
+      userId,
+      nationalIdDetail.countryCode,
+      nationalIdDetail.identityScope,
+      nationalIdDetail.identityHash,
+      nationalIdDetail.encryptedValue
+    ),
 
+    db.prepare(
+      `INSERT INTO user_registration_identity_details (
+         detail_id,
+         user_id,
+         identity_type,
+         country_code,
+         identity_scope,
+         identity_hash,
+         hash_key_version,
+         encrypted_value,
+         identity_status
+       )
+       VALUES (?1, ?2, 'WHATSAPP', NULL, 'GLOBAL', ?3, 1, ?4, 'UNVERIFIED')`
+    ).bind(
+      whatsappDetail.detailId,
+      userId,
+      whatsappDetail.identityHash,
+      whatsappDetail.encryptedValue
+    ),
+
+    db.prepare(
+      `INSERT INTO user_auth_identities (
+         identity_id,
+         user_id,
+         identity_type,
+         country_code,
+         identity_scope,
+         identity_hash,
+         hash_key_version,
+         encrypted_value,
+         verification_status,
+         expires_at,
+         created_at,
+         updated_at
+       )
+       VALUES (
+         ?1, ?2, 'EMAIL', NULL, 'GLOBAL', ?3, 1, ?4,
+         'PENDING', ?5, ?6, ?6
+       )`
+    ).bind(
+      emailIdentityId,
+      userId,
+      hashes.emailHash,
+      emailEncrypted,
+      emailReservationExpiresAt,
+      nowIso
+    ),
+
+    db.prepare(
+      `INSERT INTO registration_draft_email_claims (
+         claim_id,
+         user_id,
+         identity_id,
+         email_hash,
+         hash_key_version,
+         claim_status,
+         retention_started_at,
+         expires_at
+       )
+       VALUES (?1, ?2, ?3, ?4, 1, 'ACTIVE', ?5, ?6)`
+    ).bind(
+      claimId,
+      userId,
+      emailIdentityId,
+      hashes.emailHash,
+      nowIso,
+      draftExpiresAt
+    )
+  ];
+
+  if (keyHash) {
+    statements.push(
       db.prepare(
-        `INSERT INTO user_auth_identities (
-           identity_id,
+        `INSERT INTO registration_start_idempotency (
+           idempotency_id,
+           idempotency_key_hash,
+           request_fingerprint_hash,
            user_id,
-           identity_type,
-           country_code,
-           identity_scope,
-           identity_hash,
-           hash_key_version,
-           encrypted_value,
-           verification_status,
-           expires_at,
            created_at,
-           updated_at
+           expires_at
          )
-         VALUES (
-           ?1, ?2, 'EMAIL', NULL, 'GLOBAL', ?3, 1, ?4,
-           'PENDING', ?5, ?6, ?6
-         )`
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
       ).bind(
-        emailIdentityId,
+        idempotencyId,
+        keyHash,
+        fingerprintHash,
         userId,
-        hashes.emailHash,
-        emailEncrypted,
-        expiresAt,
-        nowIso
+        nowIso,
+        idempotencyExpiresAt
       )
-    ]);
+    );
+  }
 
-    const expectedChanges = [1, 1, 1, 1, 1];
+  try {
+    const results = await db.batch(statements);
+
+    const expected = statements.length;
 
     if (
-      results?.length !== expectedChanges.length ||
-      results.some((result, index) =>
-        (result?.meta?.changes ?? 0) !== expectedChanges[index]
-      )
+      results?.length !== expected ||
+      results.some(result => (result?.meta?.changes ?? 0) !== 1)
     ) {
       throw new Error("Registration draft transaction was incomplete.");
     }
   } catch (error) {
-    // D1 batch is transactional. Do not delete records to
-    // compensate for a failed registration attempt.
     if (isUniqueConstraintError(error)) {
-      // A concurrent exact retry may have won the unique-index
-      // race. Re-query and return that same draft if it exists.
+      if (keyHash) {
+        const previous = await findIdempotencyRecord(db, keyHash);
+
+        if (previous) {
+          if (previous.request_fingerprint_hash !== fingerprintHash) {
+            throw httpError(
+              "This Idempotency-Key was already used for different registration details.",
+              409
+            );
+          }
+
+          const previousDraft = await getDraftByUserId(db, previous.user_id);
+
+          if (previousDraft) {
+            return draftResponse({
+              userId: previousDraft.user_id,
+              identityId: previousDraft.identity_id,
+              emailStatus: previousDraft.email_status,
+              emailExpiresAt: previousDraft.email_expires_at,
+              nationalIdDetailId: previousDraft.national_id_detail_id,
+              whatsappDetailId: previousDraft.whatsapp_detail_id,
+              resumed: true
+            });
+          }
+        }
+      }
+
       const concurrentDraft = await findExactRegistrationDraft({
         db,
         hashes
@@ -555,20 +821,12 @@ export async function createRegistrationDraft({
     userId,
     identityId: emailIdentityId,
     emailStatus: "PENDING",
-    emailExpiresAt: expiresAt,
+    emailExpiresAt: emailReservationExpiresAt,
     nationalIdDetailId: nationalIdDetail.detailId,
     whatsappDetailId: whatsappDetail.detailId
   });
 }
 
-/**
- * Resume an existing draft only.
- *
- * It never creates a user or replaces the original email identity.
- * An expired email identity may be renewed in place only while the
- * associated draft remains eligible. The original identity_id is
- * preserved.
- */
 export async function resumeRegistrationDraft({
   db,
   env,
@@ -600,10 +858,7 @@ export async function resumeRegistrationDraft({
   const now = new Date();
   const nowIso = now.toISOString();
 
-  const draft = await findExactRegistrationDraft({
-    db,
-    hashes
-  });
+  const draft = await findExactRegistrationDraft({ db, hashes });
 
   if (!draft?.user_id) {
     throw httpError(
@@ -612,8 +867,6 @@ export async function resumeRegistrationDraft({
     );
   }
 
-  // Inline expiry check. If this draft has reached its fixed
-  // deadline, it is marked expired and cannot be resumed.
   const expiryResult = await expireRegistrationDraftIfDue({
     db,
     userId: draft.user_id,
@@ -625,6 +878,12 @@ export async function resumeRegistrationDraft({
       "This registration draft has expired. Please contact Admin for assistance.",
       409
     );
+  }
+
+  const claim = await findClaim(db, draft.user_id, draft.identity_id);
+
+  if (claim && claim.claim_status !== "ACTIVE") {
+    throw httpError("The registration email claim is no longer active.", 409);
   }
 
   await db.prepare(
@@ -648,14 +907,8 @@ export async function resumeRegistrationDraft({
              OR r.draft_expires_at > ?1
            )
        )`
-  ).bind(
-    nowIso,
-    draft.identity_id,
-    draft.user_id
-  ).run();
+  ).bind(nowIso, draft.identity_id, draft.user_id).run();
 
-  // Re-read after lifecycle handling to avoid relying on stale
-  // state if another request changed the reservation concurrently.
   const current = await db.prepare(
     `SELECT
        e.identity_id,
@@ -698,11 +951,23 @@ export async function resumeRegistrationDraft({
     );
   }
 
-  if (
-    current.verification_status === "PENDING" &&
-    current.expires_at &&
-    current.expires_at > nowIso
-  ) {
+  const retentionExpiry = current.draft_expires_at ??
+    addDays(now, await getRetentionDays(db));
+
+  if (current.verification_status === "PENDING" &&
+      current.expires_at &&
+      current.expires_at > nowIso) {
+    if (!claim) {
+      await ensureEmailClaim({
+        db,
+        userId: draft.user_id,
+        identityId: draft.identity_id,
+        emailHash: hashes.emailHash,
+        retentionStartedAt: nowIso,
+        draftExpiresAt: retentionExpiry
+      });
+    }
+
     return draftResponse({
       userId: draft.user_id,
       identityId: current.identity_id,
@@ -714,12 +979,8 @@ export async function resumeRegistrationDraft({
     });
   }
 
-  const renewedExpiry = current.draft_expires_at
-    ? current.draft_expires_at
-    : addDays(now, REGISTRATION_RETENTION_DAYS);
+  const renewedExpiry = addSeconds(now, RESERVATION_MINUTES * 60);
 
-  // Renew the original email identity in place. The identity ID
-  // is preserved; no replacement identity is created.
   let renewed = null;
 
   try {
@@ -756,43 +1017,11 @@ export async function resumeRegistrationDraft({
       hashes.emailHash
     ).first();
   } catch (error) {
-    if (!isUniqueConstraintError(error)) {
-      throw error;
-    }
-
-    // If a concurrent resume renewed this exact identity, accept
-    // that same row. Never create a second email identity.
-    const latest = await db.prepare(
-      `SELECT identity_id, expires_at
-       FROM user_auth_identities
-       WHERE identity_id = ?1
-         AND user_id = ?2
-         AND identity_type = 'EMAIL'
-         AND identity_scope = 'GLOBAL'
-         AND identity_hash = ?3
-         AND verification_status = 'PENDING'
-         AND verified_at IS NULL
-         AND expires_at > ?4
-       LIMIT 1`
-    ).bind(
-      current.identity_id,
-      draft.user_id,
-      hashes.emailHash,
-      nowIso
-    ).first();
-
-    if (!latest) {
-      throw httpError(
-        "This email address is no longer available for registration.",
-        409
-      );
-    }
-
-    renewed = latest;
+    if (!isUniqueConstraintError(error)) throw error;
   }
 
   if (!renewed) {
-    const latest = await db.prepare(
+    renewed = await db.prepare(
       `SELECT identity_id, expires_at
        FROM user_auth_identities
        WHERE identity_id = ?1
@@ -810,15 +1039,24 @@ export async function resumeRegistrationDraft({
       hashes.emailHash,
       nowIso
     ).first();
+  }
 
-    if (!latest) {
-      throw httpError(
-        "Unable to resume this registration. Please check the details or contact Admin.",
-        409
-      );
-    }
+  if (!renewed) {
+    throw httpError(
+      "Unable to renew the original email reservation.",
+      409
+    );
+  }
 
-    renewed = latest;
+  if (!claim) {
+    await ensureEmailClaim({
+      db,
+      userId: draft.user_id,
+      identityId: draft.identity_id,
+      emailHash: hashes.emailHash,
+      retentionStartedAt: nowIso,
+      draftExpiresAt: retentionExpiry
+    });
   }
 
   return draftResponse({
