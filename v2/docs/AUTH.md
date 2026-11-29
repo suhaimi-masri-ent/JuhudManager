@@ -714,7 +714,7 @@ Status pendaftaran dan access level adalah berasingan daripada status akaun.
 Prinsip:
 
 - `DISABLED` tidak boleh login.
-- `SUSPENDED` tertakluk kepada sekatan keselamatan yang ditetapkan.
+- `SUSPENDED` tidak boleh login atau menerima sesi dan akses aplikasi biasa. Hanya endpoint semakan atau rayuan yang dibenarkan secara khusus boleh digunakan tanpa membuka akses operasi.
 - Akaun yang belum diluluskan tidak menerima akses operasi.
 - Pengguna yang layak boleh menerima akses `LIMITED` mengikut UAC.
 - `LIMITED` bukan role dan tidak mengatasi status `DISABLED` atau `SUSPENDED`.
