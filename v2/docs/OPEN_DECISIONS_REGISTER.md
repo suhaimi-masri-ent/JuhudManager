@@ -398,6 +398,86 @@ The need for reusable event templates remains unresolved.
 
 **Implementation impact:** Event management, configuration, reuse and user interface.
 
+
+## ODR-015 — Registration Data Retention and Cleanup Periods
+
+**Status: OPEN**
+
+The registration lifecycle baseline has been established, but the detailed retention periods for registration-related data have not been fully approved.
+
+The following principles are already confirmed:
+
+- Registration draft expiry and identity reservation expiry are separate.
+- The current default registration draft expiry is 30 days.
+- Configurable draft expiry is between 1 and 365 days.
+- Existing drafts retain their original expiry when the configuration changes.
+- Expired National ID and WhatsApp claims must not be automatically released.
+- Email reservation follows its own expiry rules.
+- Audit history must be preserved.
+- Permanent user-record removal is separate from ordinary cancellation and expiry cleanup.
+- Production registration data must not be bulk-deleted during initial investigation.
+
+**Decision required:**
+
+- Retention period for expired registration drafts.
+- Retention period for expired OTP records.
+- Retention period for idempotency records.
+- Retention period for expired email reservation records.
+- Retention period for unverified National ID and WhatsApp claims.
+- Retention period for cancelled registration records.
+- Retention period for registration-related audit history.
+- Conditions and approval authority for releasing identity claims.
+- Whether different retention periods apply to disputed identity claims.
+- Whether legal, security or investigation holds may suspend normal cleanup.
+
+No retention period may be invented by implementation.
+
+Until approved, cleanup must follow existing confirmed safety rules and must not delete protected identity or audit history.
+
+**Implementation impact:** Registration lifecycle, cleanup jobs, D1 data retention, identity reservation, audit, privacy and operational maintenance.
+
+
+## ODR-016 — Admin-Assisted Account Recovery Without Verified Email
+
+**Status: OPEN**
+
+A separate Admin-assisted recovery process is required for users who:
+
+- Do not have a registered email.
+- Have lost access to their registered and verified email.
+- Cannot complete the normal self-service Password Reset process.
+
+The following principles are already confirmed:
+
+- Password Reset through email OTP is a separate self-service process.
+- Admin-assisted recovery must not be represented as ordinary Password Reset.
+- Admin must not know or receive the user's permanent password.
+- Identity must be verified before credential recovery.
+- Identity conflicts must be investigated where applicable.
+- Recovery actions must be audited.
+- Existing sessions and tokens must be revoked where required.
+- Credential recovery must not automatically reactivate a DISABLED or SUSPENDED account.
+- Recovery must not bypass role, access-level or account-status restrictions.
+
+**Decision required:**
+
+- Which Admin role may initiate and approve recovery.
+- Whether two Admins are required for specified recovery cases.
+- Acceptable identity evidence.
+- Verification procedure for users without email and WhatsApp.
+- Whether an in-person or independently witnessed verification process is required.
+- How a new credential is securely established.
+- Whether temporary credentials are permitted and their restrictions.
+- How the user receives recovery instructions.
+- How disputed or insufficient identity evidence is handled.
+- Whether additional review is required for protected accounts, including Super Admin.
+- Notification and audit requirements.
+
+Until approved, developers must not invent a recovery workflow or use direct database changes as a substitute.
+
+**Implementation impact:** Authentication, identity verification, credential recovery, Admin authorization, security notifications, sessions and audit.
+
+
 ---
 
 # 4. Confirmed Decisions Not to Be Reopened as Open Items
