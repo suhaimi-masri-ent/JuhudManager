@@ -2,7 +2,7 @@
 import {
   httpError,
   isUniqueConstraintError
-} from "./shared.js";
+} from "./shared/shared.js";
 
 export async function findClaim(
   db,
@@ -30,11 +30,7 @@ export async function ensureEmailClaim({
   retentionStartedAt,
   draftExpiresAt
 }) {
-  const existing = await findClaim(
-    db,
-    userId,
-    identityId
-  );
+  const existing = await findClaim(db, userId, identityId);
 
   if (existing) {
     if (
@@ -65,14 +61,7 @@ export async function ensureEmailClaim({
          expires_at
        )
        SELECT
-         ?1,
-         ?2,
-         ?3,
-         ?4,
-         1,
-         'ACTIVE',
-         ?5,
-         ?6
+         ?1, ?2, ?3, ?4, 1, 'ACTIVE', ?5, ?6
        WHERE EXISTS (
          SELECT 1
          FROM user_auth_identities
@@ -97,13 +86,7 @@ export async function ensureEmailClaim({
     }
   }
 
-  // Baca semula untuk mengesan claim yang dimasukkan
-  // oleh permintaan serentak.
-  const persisted = await findClaim(
-    db,
-    userId,
-    identityId
-  );
+  const persisted = await findClaim(db, userId, identityId);
 
   if (
     !persisted ||
