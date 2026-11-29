@@ -328,10 +328,12 @@ The current draft retention configuration has:
 
 | Item | Policy |
 |---|---|
-| Default retention | 30 days |
-| Configurable retention | 1–365 days |
+| Default draft expiry interval | 30 days |
+| Configurable draft expiry interval | 1–365 days |
 | Configuration scope | Newly created registration drafts only |
 | Existing drafts | Retain their previously assigned expiry |
+
+This values define how long a registration draft may remain active before expiry. They do not defined the post-expiry data retention period. The retention period for expired drafts remains pending under ODR-015 and must not be invented by implementation.
 
 The system must store the effective expiry for each draft so that later configuration changes do not silently alter existing draft deadlines.
 
