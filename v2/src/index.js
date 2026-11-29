@@ -20,14 +20,12 @@ import { handleSuperAdminUserRequest } from "./routes/super-admin-users.js";
 import { handleSuperAdminAuditTrailRequest } from "./routes/super-admin-audit-trail.js";
 
 import { cleanupExpiredRateLimits } from "./lib/rate-limit.js";
-
 import { cleanupExpiredRegistrationDrafts } from "./auth/registration-lifecycle.js";
-
 
 const ALLOWED_METHODS = "GET, POST, PATCH, OPTIONS";
 
 const ALLOWED_HEADERS =
-  "Content-Type, Authorization, X-Super-Admin-Bootstrap-Key";
+  "Content-Type, Authorization, X-Super-Admin-Bootstrap-Key, Idempotency-Key";
 
 export default {
   async fetch(request, env) {
@@ -66,7 +64,8 @@ export default {
             ![
               "content-type",
               "authorization",
-              "x-super-admin-bootstrap-key"
+              "x-super-admin-bootstrap-key",
+              "idempotency-key"
             ].includes(header)
           )
         ) {
@@ -112,14 +111,12 @@ export default {
       response = await handleDeliveryTest(request, env);
     } else {
       try {
-        // Initial Super Admin owner email verification.
         response = await handleSuperAdminOwnerVerificationRequest(
           request,
           env,
           url
         );
 
-        // Existing protected bootstrap process.
         if (!response) {
           response = await handleSuperAdminBootstrapRequest(
             request,
@@ -158,7 +155,7 @@ export default {
             env,
             url
           );
-        }        
+        }
 
         if (!response) {
           response = await handleLoginRequest(
@@ -260,7 +257,6 @@ export default {
     return withCors(response, env, origin);
   },
 
-
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
       Promise.all([
@@ -299,7 +295,8 @@ export default {
           })
       ])
     );
-  },
+  }
+};
 
 async function handleDeliveryTest(request, env) {
   if (env.DELIVERY_TEST_ENABLED !== "true") {
