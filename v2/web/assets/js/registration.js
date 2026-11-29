@@ -1,3 +1,4 @@
+
 import {
   apiRequest,
   showNotice,
@@ -12,8 +13,12 @@ const state = {
   emailIdentityId: null,
   email: null,
   registrationStep: "FORM",
-  registrationMode: "START"
+  registrationMode: "START",
+  idempotencyFingerprint: null,
+  idempotencyKey: null
 };
+
+const STORAGE_KEY = "jm_v2_registration_request";
 
 let otpResendInterval = null;
 
@@ -51,19 +56,93 @@ function startOtpResendCountdown(seconds = 60) {
   }
 }
 
+function maskEmail(value) {
+  const email = String(value || "").trim();
+  const parts = email.split("@");
+
+  if (parts.length !== 2) return "Not available";
+
+  const local = parts[0];
+
+  const maskedLocal = local.length <= 2
+    ? `${local.charAt(0) || "*"}*`
+    : `${local.slice(0, 2)}${"*".repeat(Math.min(local.length - 2, 6))}`;
+
+  return `${maskedLocal}@${parts[1]}`;
+}
+
+function maskNationalId(value) {
+  const id = String(value || "").replace(/\s/g, "");
+
+  if (!id) return "Not available";
+
+  return `${"*".repeat(Math.max(0, id.length - 4))}${id.slice(-4)}`;
+}
+
+function maskPhone(value) {
+  const phone = String(value || "").replace(/\s/g, "");
+
+  if (phone.length <= 4) return "****";
+
+  return `${phone.slice(0, 3)}${"*".repeat(Math.min(phone.length - 5, 8))}${phone.slice(-2)}`;
+}
+
+function ensureProgressPanel() {
+  let panel = $("registrationProgress");
+
+  if (panel) return panel;
+
+  panel = document.createElement("section");
+  panel.id = "registrationProgress";
+  panel.className = "small-note";
+  panel.setAttribute("aria-live", "polite");
+  panel.hidden = true;
+
+  const formView = $("registrationFormView");
+  formView.appendChild(panel);
+
+  return panel;
+}
+
+function showRegistrationProgress(data, status) {
+  const panel = ensureProgressPanel();
+
+  panel.hidden = false;
+  panel.replaceChildren();
+
+  const heading = document.createElement("strong");
+  heading.textContent = "Registration progress";
+  panel.appendChild(heading);
+
+  const list = document.createElement("ul");
+
+  const entries = [
+    ["Full name", data.fullName],
+    ["National ID", maskNationalId(data.nationalId)],
+    ["Email", maskEmail(data.email)],
+    ["WhatsApp", maskPhone(data.whatsapp)],
+    ["Country", data.countryCode],
+    ["Status", status]
+  ];
+
+  for (const [label, value] of entries) {
+    const item = document.createElement("li");
+    item.textContent = `${label}: ${value}`;
+    list.appendChild(item);
+  }
+
+  panel.appendChild(list);
+}
+
 function showOtpView() {
   state.registrationStep = "OTP";
 
   $("registrationFormView").classList.add("hidden");
   $("otpView").classList.remove("hidden");
-  $("otpDestination").textContent = state.email;
+  $("otpDestination").textContent = maskEmail(state.email);
   $("dot2").classList.add("active");
 }
 
-/*
- * Convert selected registration fields to uppercase
- * while the user types or pastes text.
- */
 function enforceUppercaseInput(elementId) {
   const input = $(elementId);
 
@@ -140,6 +219,111 @@ function createResumeControls() {
 
 createResumeControls();
 
+function makeIdempotencyKey() {
+  if (crypto.randomUUID) {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+
+  return Array.from(
+    bytes,
+    byte => byte.toString(16).padStart(2, "0")
+  ).join("");
+}
+
+function getRegistrationIdempotencyKey(data) {
+  const fingerprint = JSON.stringify({
+    fullName: data.fullName,
+    countryCode: data.countryCode,
+    nationalId: data.nationalId,
+    email: data.email.toLowerCase(),
+    whatsapp: data.whatsapp
+  });
+
+  if (
+    state.idempotencyFingerprint === fingerprint &&
+    state.idempotencyKey
+  ) {
+    return state.idempotencyKey;
+  }
+
+  try {
+    const saved = JSON.parse(
+      sessionStorage.getItem(STORAGE_KEY) || "null"
+    );
+
+    if (
+      saved &&
+      saved.fingerprint === fingerprint &&
+      typeof saved.key === "string"
+    ) {
+      state.idempotencyFingerprint = fingerprint;
+      state.idempotencyKey = saved.key;
+      return saved.key;
+    }
+  } catch {
+    // Generate a new key if stored state is unavailable.
+  }
+
+  const key = makeIdempotencyKey();
+
+  state.idempotencyFingerprint = fingerprint;
+  state.idempotencyKey = key;
+
+  try {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        fingerprint,
+        key
+      })
+    );
+  } catch {
+    // The in-memory key remains usable for this page session.
+  }
+
+  return key;
+}
+
+function clearRegistrationIdempotencyKey() {
+  state.idempotencyFingerprint = null;
+  state.idempotencyKey = null;
+
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore unavailable session storage.
+  }
+}
+
+function getRegistrationData() {
+  return {
+    fullName: $("fullName").value.trim().toUpperCase(),
+    countryCode: $("countryCode").value.trim().toUpperCase(),
+    nationalId: $("nationalId").value.trim().toUpperCase(),
+    email: $("registerEmail").value.trim(),
+    whatsapp: $("whatsapp").value.trim()
+  };
+}
+
+async function requestEmailOtp() {
+  const result = await apiRequest(
+    "/auth/otp/request",
+    {
+      userId: state.userId,
+      identityId: state.emailIdentityId,
+      destinationType: "EMAIL",
+      destination: state.email
+    }
+  );
+
+  startOtpResendCountdown(result.resendAfterSeconds || 60);
+
+  return result;
+}
+
 async function resendRegistrationOtp() {
   const button = $("resendOtpButton");
 
@@ -150,17 +334,7 @@ async function resendRegistrationOtp() {
   button.textContent = "Sending...";
 
   try {
-    const result = await apiRequest(
-      "/auth/otp/request",
-      {
-        userId: state.userId,
-        identityId: state.emailIdentityId,
-        destinationType: "EMAIL",
-        destination: state.email
-      }
-    );
-
-    startOtpResendCountdown(result.resendAfterSeconds || 60);
+    await requestEmailOtp();
 
     showNotice(
       "A new verification code has been requested. Please check your email.",
@@ -226,34 +400,53 @@ $("registrationForm").addEventListener("submit", async event => {
   const button = $("registerButton");
   setLoading(button, true, "Submitting...");
 
-  try {
-    const country = $("countryCode").value.trim().toUpperCase();
+  const registrationData = getRegistrationData();
 
-    if (!/^[A-Z]{2}$/.test(country)) {
+  try {
+    if (!/^[A-Z]{2}$/.test(registrationData.countryCode)) {
       throw new Error(
         "Enter a valid two-letter issuing country code."
       );
     }
 
-    const registrationData = {
-      fullName: $("fullName").value.trim().toUpperCase(),
-      countryCode: country,
-      nationalId: $("nationalId").value.trim().toUpperCase(),
-      email: $("registerEmail").value.trim(),
-      whatsapp: $("whatsapp").value.trim()
-    };
+    if (
+      !registrationData.fullName ||
+      !registrationData.nationalId ||
+      !registrationData.email ||
+      !registrationData.whatsapp
+    ) {
+      throw new Error("Complete all registration fields.");
+    }
 
-    const endpoint = state.registrationMode === "RESUME"
-      ? "/auth/register/resume"
-      : "/auth/register/start";
+    let result;
 
-    const result = await apiRequest(
-      endpoint,
-      registrationData
-    );
+    if (state.registrationMode === "RESUME") {
+      result = await apiRequest(
+        "/auth/register/resume",
+        registrationData
+      );
+    } else {
+      const idempotencyKey =
+        getRegistrationIdempotencyKey(registrationData);
+
+      result = await apiRequest(
+        "/auth/register/start",
+        registrationData,
+        null,
+        "POST",
+        {
+          "Idempotency-Key": idempotencyKey
+        }
+      );
+    }
 
     state.userId = result.userId;
-    state.emailIdentityId = result.identities?.email?.identityId;
+    state.emailIdentityId =
+      result.identities?.email?.identityId ||
+      result.identityId ||
+      result.emailIdentityId ||
+      null;
+
     state.email = registrationData.email;
 
     if (!state.userId || !state.emailIdentityId) {
@@ -262,27 +455,22 @@ $("registrationForm").addEventListener("submit", async event => {
       );
     }
 
+    showRegistrationProgress(
+      registrationData,
+      result.resumed
+        ? "Existing registration resumed"
+        : "Registration saved"
+    );
+
     showOtpView();
 
     try {
-      const otpResult = await apiRequest(
-        "/auth/otp/request",
-        {
-          userId: state.userId,
-          identityId: state.emailIdentityId,
-          destinationType: "EMAIL",
-          destination: state.email
-        }
-      );
-
-      startOtpResendCountdown(
-        otpResult.resendAfterSeconds || 60
-      );
+      await requestEmailOtp();
 
       showNotice(
-        state.registrationMode === "RESUME"
+        result.resumed
           ? "Your previous registration has been resumed. Please check your email for the verification code."
-          : "Verification code requested. Please check your email.",
+          : "Registration saved. Please check your email for the verification code.",
         "success"
       );
     } catch (otpError) {
@@ -340,6 +528,7 @@ $("otpForm").addEventListener("submit", async event => {
 
     state.registrationStep = "COMPLETE";
     stopOtpResendCountdown();
+    clearRegistrationIdempotencyKey();
 
     $("otpView").classList.add("hidden");
     $("completeView").classList.remove("hidden");
@@ -370,6 +559,8 @@ $("backToLogin").addEventListener("click", () => {
   state.email = null;
   state.registrationStep = "FORM";
 
+  clearRegistrationIdempotencyKey();
+
   setRegistrationMode("START");
 
   $("dot2").classList.remove("active");
@@ -384,6 +575,12 @@ $("backToLogin").addEventListener("click", () => {
   $("requestSetupEmailButton").disabled = false;
   $("requestSetupEmailButton").textContent =
     "Send password setup email";
+
+  const progress = $("registrationProgress");
+  if (progress) {
+    progress.hidden = true;
+    progress.replaceChildren();
+  }
 
   clearNotice();
 
