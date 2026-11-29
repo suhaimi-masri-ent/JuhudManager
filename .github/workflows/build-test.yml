@@ -13,8 +13,9 @@ concurrency:
 
 jobs:
   build-test:
-    name: Run V2 Tests and Build Check
+    name: Run V2 Tests, Frontend Checks and Build
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: v2
@@ -32,6 +33,11 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+
+      - name: Validate frontend JavaScript syntax
+        run: |
+          node --check web/assets/js/api.js
+          node --check web/assets/js/registration.js
 
       - name: Run unit tests
         run: npm test
