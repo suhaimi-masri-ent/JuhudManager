@@ -1,0 +1,267 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#174b38">
+  <meta name="referrer" content="no-referrer">
+  <title>Registration Lifecycle Settings · JuhudManager V2</title>
+  <link rel="stylesheet" href="./assets/css/app.css">
+  <script type="module" src="./assets/js/super-admin-registration-settings.js"></script>
+
+  <style>
+    .settings-main {
+      width: min(100% - 32px, 760px);
+      margin: 32px auto;
+    }
+
+    .settings-card {
+      background: var(--surface, #fff);
+      border: 1px solid var(--border, #dce5df);
+      border-radius: 14px;
+      padding: 24px;
+      margin-top: 20px;
+    }
+
+    .settings-card h2 {
+      margin-top: 0;
+    }
+
+    .settings-field {
+      display: grid;
+      gap: 8px;
+      margin: 22px 0;
+    }
+
+    .settings-field input {
+      width: 100%;
+      max-width: 220px;
+      padding: 12px;
+      border: 1px solid #9aada2;
+      border-radius: 8px;
+      font: inherit;
+    }
+
+    .settings-help {
+      color: #52645a;
+      font-size: 0.92rem;
+      line-height: 1.6;
+    }
+
+    .settings-notice {
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin-top: 16px;
+      line-height: 1.5;
+    }
+
+    .settings-notice.hidden {
+      display: none;
+    }
+
+    .settings-notice.success {
+      background: #e7f5eb;
+      color: #175b31;
+    }
+
+    .settings-notice.error {
+      background: #fcebea;
+      color: #922b21;
+    }
+
+    .settings-notice.info {
+      background: #edf3f8;
+      color: #23445f;
+    }
+
+    .settings-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .settings-actions button {
+      padding: 11px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .settings-primary {
+      background: #174b38;
+      color: white;
+      border: 1px solid #174b38;
+    }
+
+    .settings-secondary {
+      background: transparent;
+      border: 1px solid #82958a;
+    }
+
+    .settings-actions button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .settings-summary {
+      display: grid;
+      gap: 14px;
+      margin-top: 20px;
+    }
+
+    .settings-summary div {
+      border-bottom: 1px solid #e2e8e4;
+      padding-bottom: 12px;
+    }
+
+    .settings-summary dt {
+      color: #52645a;
+      font-size: 0.9rem;
+    }
+
+    .settings-summary dd {
+      margin: 5px 0 0;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="dashboard-page">
+    <header class="dashboard-header">
+      <a class="dashboard-brand" href="./dashboard.html">
+        <span class="brand-icon">✦</span>
+        <span>JuhudManager</span>
+      </a>
+
+      <span class="access-label">Super Admin</span>
+    </header>
+
+    <main class="settings-main">
+      <p class="dashboard-eyebrow">SUPER ADMINISTRATION</p>
+      <h1>Registration Lifecycle Settings</h1>
+
+      <p class="dashboard-subtitle">
+        Configure how long incomplete registration drafts are retained.
+      </p>
+
+      <div
+        id="settingsNotice"
+        class="settings-notice hidden"
+        role="status"
+        aria-live="polite"
+      ></div>
+
+      <section class="settings-card">
+        <h2>Draft retention policy</h2>
+
+        <p class="settings-help">
+          The retention period determines when an incomplete registration
+          draft becomes eligible for automatic expiry.
+        </p>
+
+        <form id="settingsForm">
+          <div class="settings-field">
+            <label for="retentionDays">
+              Registration draft retention (days)
+            </label>
+
+            <input
+              id="retentionDays"
+              name="retentionDays"
+              type="number"
+              min="1"
+              max="365"
+              step="1"
+              inputmode="numeric"
+              required
+            >
+
+            <span class="settings-help">
+              Minimum: 1 day. Maximum: 365 days. Default: 30 days.
+            </span>
+          </div>
+
+          <div class="settings-actions">
+            <button
+              id="saveSettingsButton"
+              class="settings-primary"
+              type="submit"
+            >
+              Save Settings
+            </button>
+
+            <button
+              id="loadSettingsButton"
+              class="settings-secondary"
+              type="button"
+            >
+              Reload
+            </button>
+
+            <button
+              id="backToDashboardButton"
+              class="settings-secondary"
+              type="button"
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="settings-card">
+        <h2>Current policy</h2>
+
+        <dl class="settings-summary">
+          <div>
+            <dt>Current retention</dt>
+            <dd id="currentRetentionDays">—</dd>
+          </div>
+
+          <div>
+            <dt>Last updated</dt>
+            <dd id="retentionUpdatedAt">—</dd>
+          </div>
+
+          <div>
+            <dt>Updated by</dt>
+            <dd id="retentionUpdatedBy">—</dd>
+          </div>
+
+          <div>
+            <dt>Policy scope</dt>
+            <dd id="retentionScope">Loading...</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="settings-card">
+        <h2>Important safeguards</h2>
+
+        <ul>
+          <li>
+            This setting applies only to new registration drafts.
+          </li>
+          <li>
+            Existing drafts retain their original expiry date.
+          </li>
+          <li>
+            Pending email identity reservation remains subject to its
+            separate 15-minute expiry policy.
+          </li>
+          <li>
+            Expired drafts cannot be resumed.
+          </li>
+          <li>
+            Changes are recorded in the system Audit Trail.
+          </li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
