@@ -339,7 +339,8 @@ Peraturan:
 6. Login yang berjaya tidak bermaksud pengguna mendapat akses operasi.
 7. Pengguna `LIMITED` hanya menerima akses yang dibenarkan oleh UAC.
 8. Akaun `DISABLED` tidak boleh login.
-9. Akaun `SUSPENDED` tertakluk kepada sekatan keselamatan yang ditetapkan.
+9. Akaun `SUSPENDED` tidak boleh login atau menerima sesi dan akses aplikasi biasa. Hanya endpoint semakan atau rayuan yang dibenarkan secara khusus boleh digunakan tanpa membuka akses operasi.
+
 
 Password tidak diwajibkan untuk semua pengguna secara automatik sehingga polisi login bagi setiap jenis akaun dimuktamadkan.
 
@@ -616,7 +617,7 @@ Perubahan mesti mengekalkan sejarah identiti dan audit.
 | Logout | Revoke current session |
 | Logout all | Revoke other active sessions |
 | Account DISABLED | Revoke all sessions and related tokens |
-| Account SUSPENDED | Apply required session and token restrictions |
+| Account SUSPENDED | Revoke all active sessions and related tokens; allow only specifically authorized review or appeal endpoints where applicable |
 | Successful Password Reset | Revoke all sessions and related tokens |
 
 Session management is subject to account status, access level and authorization policy.
