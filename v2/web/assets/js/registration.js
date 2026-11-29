@@ -12,6 +12,7 @@ const state = {
   userId: null,
   emailIdentityId: null,
   email: null,
+  recoveryGrant: null,
   registrationStep: "FORM",
   registrationMode: "START",
   idempotencyFingerprint: null,
@@ -132,6 +133,7 @@ function showOtpView() {
   state.registrationStep = "OTP";
 
   $("registrationFormView").classList.add("hidden");
+  $("recoveryView").classList.add("hidden");
   $("otpView").classList.remove("hidden");
   $("otpDestination").textContent = maskEmail(state.email);
   $("dot2").classList.add("active");
@@ -268,7 +270,7 @@ async function getRegistrationIdempotencyKey(data) {
       return saved.key;
     }
   } catch {
-    // Continue by generating a fresh key.
+    // Generate a new key if stored state is unavailable.
   }
 
   const key = makeIdempotencyKey();
@@ -282,7 +284,7 @@ async function getRegistrationIdempotencyKey(data) {
       JSON.stringify({ fingerprint, key })
     );
   } catch {
-    // The in-memory key remains available for this page session.
+    // Keep the key in memory for this page session.
   }
 
   return key;
@@ -394,6 +396,10 @@ $("requestSetupEmailButton").addEventListener(
   sendPasswordSetupEmail
 );
 
+// =======================================================
+// REGISTRATION START / MANUAL RESUME
+// =======================================================
+
 $("registrationForm").addEventListener("submit", async event => {
   event.preventDefault();
   clearNotice();
@@ -401,20 +407,20 @@ $("registrationForm").addEventListener("submit", async event => {
   const button = $("registerButton");
   setLoading(button, true, "Submitting...");
 
-  const registrationData = getRegistrationData();
+  const data = getRegistrationData();
 
   try {
-    if (!/^[A-Z]{2}$/.test(registrationData.countryCode)) {
+    if (!/^[A-Z]{2}$/.test(data.countryCode)) {
       throw new Error(
         "Enter a valid two-letter issuing country code."
       );
     }
 
     if (
-      !registrationData.fullName ||
-      !registrationData.nationalId ||
-      !registrationData.email ||
-      !registrationData.whatsapp
+      !data.fullName ||
+      !data.nationalId ||
+      !data.email ||
+      !data.whatsapp
     ) {
       throw new Error("Complete all registration fields.");
     }
@@ -424,15 +430,15 @@ $("registrationForm").addEventListener("submit", async event => {
     if (state.registrationMode === "RESUME") {
       result = await apiRequest(
         "/auth/register/resume",
-        registrationData
+        data
       );
     } else {
       const idempotencyKey =
-        await getRegistrationIdempotencyKey(registrationData);
+        await getRegistrationIdempotencyKey(data);
 
       result = await apiRequest(
         "/auth/register/start",
-        registrationData,
+        data,
         null,
         "POST",
         { "Idempotency-Key": idempotencyKey }
@@ -446,7 +452,7 @@ $("registrationForm").addEventListener("submit", async event => {
       result.emailIdentityId ||
       null;
 
-    state.email = registrationData.email;
+    state.email = data.email;
 
     if (!state.userId || !state.emailIdentityId) {
       throw new Error(
@@ -455,7 +461,7 @@ $("registrationForm").addEventListener("submit", async event => {
     }
 
     showRegistrationProgress(
-      registrationData,
+      data,
       result.resumed
         ? "Existing registration resumed"
         : "Registration saved"
@@ -473,10 +479,8 @@ $("registrationForm").addEventListener("submit", async event => {
         "success"
       );
     } catch (otpError) {
-      const resendButton = $("resendOtpButton");
-
-      resendButton.disabled = false;
-      resendButton.textContent = "Resend verification code";
+      $("resendOtpButton").disabled = false;
+      $("resendOtpButton").textContent = "Resend verification code";
 
       showNotice(
         "Your registration is saved, but the verification code " +
@@ -494,6 +498,222 @@ $("registrationForm").addEventListener("submit", async event => {
       : "Continue";
   }
 });
+
+// =======================================================
+// REGISTRATION RECOVERY - REQUEST OTP
+// =======================================================
+
+$("openRecoveryButton").addEventListener("click", () => {
+  clearNotice();
+
+  $("registrationFormView").classList.add("hidden");
+  $("recoveryView").classList.remove("hidden");
+
+  $("recoveryEmail").value = $("registerEmail").value.trim();
+  $("recoveryOtpView").classList.add("hidden");
+  $("recoveryContinueView").classList.add("hidden");
+
+  state.recoveryGrant = null;
+});
+
+$("recoveryRequestForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  clearNotice();
+
+  const button = $("recoveryRequestButton");
+  const email = $("recoveryEmail").value.trim();
+
+  if (!email) {
+    showNotice("Enter your original registration email address.", "error");
+    return;
+  }
+
+  setLoading(button, true, "Requesting code...");
+
+  try {
+    await apiRequest(
+      "/auth/register/recovery/request",
+      { email }
+    );
+
+    state.email = email;
+
+    $("recoveryOtpView").classList.remove("hidden");
+    $("recoveryContinueView").classList.add("hidden");
+    $("recoveryOtp").value = "";
+
+    showNotice(
+      "If an eligible incomplete registration exists, recovery instructions will be sent to its original email address. Check your inbox and spam folder.",
+      "info"
+    );
+  } catch (error) {
+    showNotice(error.message, "error");
+  } finally {
+    setLoading(button, false);
+  }
+});
+
+// =======================================================
+// REGISTRATION RECOVERY - VERIFY OTP
+// =======================================================
+
+$("recoveryVerifyForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  clearNotice();
+
+  const button = $("recoveryVerifyButton");
+  const otp = $("recoveryOtp").value.trim();
+
+  if (!/^\d{6}$/.test(otp)) {
+    showNotice("Enter a valid six-digit recovery code.", "error");
+    return;
+  }
+
+  setLoading(button, true, "Verifying...");
+
+  try {
+    const result = await apiRequest(
+      "/auth/register/recovery/verify",
+      {
+        email: state.email,
+        otp
+      }
+    );
+
+    if (!result.verified || !result.recoveryGrant) {
+      throw new Error(
+        "Recovery verification could not be completed."
+      );
+    }
+
+    state.recoveryGrant = result.recoveryGrant;
+
+    $("recoveryContinueView").classList.remove("hidden");
+    $("recoveryContinueStatus").textContent =
+      "Recovery code verified. Continue within ten minutes to resume your original registration.";
+
+    showNotice(
+      "Recovery code verified successfully.",
+      "success"
+    );
+  } catch (error) {
+    showNotice(error.message, "error");
+  } finally {
+    setLoading(button, false);
+  }
+});
+
+// =======================================================
+// REGISTRATION RECOVERY - CONTINUE ORIGINAL DRAFT
+// =======================================================
+
+$("continueRecoveryButton").addEventListener("click", async () => {
+  clearNotice();
+
+  const button = $("continueRecoveryButton");
+
+  if (!state.recoveryGrant || !state.email) {
+    showNotice(
+      "Recovery session is missing. Please request a new recovery code.",
+      "error"
+    );
+    return;
+  }
+
+  setLoading(button, true, "Resuming registration...");
+
+  try {
+    const result = await apiRequest(
+      "/auth/register/recovery/continue",
+      {
+        recoveryGrant: state.recoveryGrant
+      }
+    );
+
+    if (
+      !result.resumed ||
+      !result.userId ||
+      !result.identityId ||
+      result.nextStep !== "REQUEST_EMAIL_OTP"
+    ) {
+      throw new Error(
+        "The original registration could not be resumed."
+      );
+    }
+
+    state.userId = result.userId;
+    state.emailIdentityId = result.identityId;
+    state.recoveryGrant = null;
+
+    const originalEmail = state.email;
+
+    if (
+      result.email?.masked &&
+      maskEmail(originalEmail) !== result.email.masked
+    ) {
+      throw new Error(
+        "The supplied email does not match the original registration email."
+      );
+    }
+
+    showRegistrationProgress(
+      {
+        fullName: result.fullName?.masked || "Verified registrant",
+        nationalId: "Not requested during recovery",
+        email: originalEmail,
+        whatsapp: "Not requested during recovery",
+        countryCode: "Previously submitted"
+      },
+      "Original registration resumed"
+    );
+
+    showOtpView();
+
+    try {
+      await requestEmailOtp();
+
+      showNotice(
+        "Your original registration has been resumed. A new verification code has been requested for the original email address.",
+        "success"
+      );
+    } catch (otpError) {
+      $("resendOtpButton").disabled = false;
+      $("resendOtpButton").textContent = "Resend verification code";
+
+      showNotice(
+        "Registration was resumed, but the email verification code could not be requested. Use Resend verification code to try again. " +
+        otpError.message,
+        "error"
+      );
+    }
+  } catch (error) {
+    showNotice(error.message, "error");
+  } finally {
+    setLoading(button, false);
+  }
+});
+
+// =======================================================
+// RETURN FROM RECOVERY TO REGISTRATION FORM
+// =======================================================
+
+$("cancelRecoveryButton").addEventListener("click", () => {
+  clearNotice();
+
+  state.recoveryGrant = null;
+
+  $("recoveryView").classList.add("hidden");
+  $("registrationFormView").classList.remove("hidden");
+
+  $("recoveryOtpView").classList.add("hidden");
+  $("recoveryContinueView").classList.add("hidden");
+
+  $("recoveryOtp").value = "";
+});
+
+// =======================================================
+// NORMAL REGISTRATION OTP VERIFICATION
+// =======================================================
 
 $("otpForm").addEventListener("submit", async event => {
   event.preventDefault();
@@ -543,19 +763,27 @@ $("otpForm").addEventListener("submit", async event => {
   }
 });
 
+// =======================================================
+// RETURN TO LOGIN
+// =======================================================
+
 $("backToLogin").addEventListener("click", () => {
   stopOtpResendCountdown();
 
   $("completeView").classList.add("hidden");
   $("otpView").classList.add("hidden");
+  $("recoveryView").classList.add("hidden");
   $("registrationFormView").classList.remove("hidden");
 
   $("registrationForm").reset();
   $("otpForm").reset();
+  $("recoveryRequestForm").reset();
+  $("recoveryVerifyForm").reset();
 
   state.userId = null;
   state.emailIdentityId = null;
   state.email = null;
+  state.recoveryGrant = null;
   state.registrationStep = "FORM";
 
   clearRegistrationIdempotencyKey();
