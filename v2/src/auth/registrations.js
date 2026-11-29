@@ -87,6 +87,16 @@ function addDays(date, days) {
   ).toISOString();
 }
 
+function isUniqueConstraintError(error) {
+  const message = String(error?.message ?? "");
+
+  return (
+    message.includes("UNIQUE constraint failed") ||
+    message.includes("constraint failed") ||
+    message.includes("SQLITE_CONSTRAINT")
+  );
+}
+
 async function prepareDurableIdentity({
   env,
   userId,
@@ -179,8 +189,7 @@ async function calculateRegistrationHashes({
  */
 async function findExactRegistrationDraft({
   db,
-  hashes,
-  now
+  hashes
 }) {
   return db.prepare(
     `SELECT
@@ -219,6 +228,10 @@ async function findExactRegistrationDraft({
        AND u.email IS NULL
        AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
        AND r.draft_expired_at IS NULL
+       AND (
+         r.draft_expires_at IS NULL
+         OR r.draft_expires_at > ?6
+       )
        AND e.verification_status IN ('PENDING', 'EXPIRED')
        AND e.verified_at IS NULL
      LIMIT 1`
@@ -228,6 +241,7 @@ async function findExactRegistrationDraft({
     hashes.nationalIdHash,
     hashes.emailHash,
     hashes.whatsappHash,
+    new Date().toISOString()
   ).first();
 }
 
@@ -276,6 +290,21 @@ function draftResponse({
 }
 
 /**
+ * Check whether an email is already attached to an existing
+ * account. Pending registration drafts are handled separately
+ * by findExactRegistrationDraft and identity reservations.
+ */
+async function findExistingEmailOwner(db, normalizedEmail) {
+  return db.prepare(
+    `SELECT user_id
+     FROM users
+     WHERE email IS NOT NULL
+       AND LOWER(TRIM(email)) = LOWER(TRIM(?1))
+     LIMIT 1`
+  ).bind(normalizedEmail).first();
+}
+
+/**
  * Create a new registration draft, or return the existing draft
  * when the exact same registration is submitted again.
  *
@@ -318,8 +347,7 @@ export async function createRegistrationDraft({
   // clients retrying after a network timeout.
   const existing = await findExactRegistrationDraft({
     db,
-    hashes,
-    now: nowIso
+    hashes
   });
 
   if (existing) {
@@ -332,6 +360,20 @@ export async function createRegistrationDraft({
       email,
       whatsapp
     });
+  }
+
+  // Do not allow an email already attached to another account
+  // to be used for a new registration.
+  const existingEmailOwner = await findExistingEmailOwner(
+    db,
+    hashes.normalizedEmail
+  );
+
+  if (existingEmailOwner) {
+    throw httpError(
+      "This email address is already associated with an account.",
+      409
+    );
   }
 
   const userId = crypto.randomUUID();
@@ -480,19 +522,12 @@ export async function createRegistrationDraft({
   } catch (error) {
     // D1 batch is transactional. Do not delete records to
     // compensate for a failed registration attempt.
-    const message = String(error?.message ?? "");
-
-    if (
-      message.includes("UNIQUE constraint failed") ||
-      message.includes("constraint failed") ||
-      message.includes("SQLITE_CONSTRAINT")
-    ) {
+    if (isUniqueConstraintError(error)) {
       // A concurrent exact retry may have won the unique-index
       // race. Re-query and return that same draft if it exists.
       const concurrentDraft = await findExactRegistrationDraft({
         db,
-        hashes,
-        now: new Date().toISOString()
+        hashes
       });
 
       if (concurrentDraft) {
@@ -567,8 +602,7 @@ export async function resumeRegistrationDraft({
 
   const draft = await findExactRegistrationDraft({
     db,
-    hashes,
-    now: nowIso
+    hashes
   });
 
   if (!draft?.user_id) {
@@ -593,7 +627,6 @@ export async function resumeRegistrationDraft({
     );
   }
 
-  
   await db.prepare(
     `UPDATE user_auth_identities
      SET
@@ -620,7 +653,6 @@ export async function resumeRegistrationDraft({
     draft.identity_id,
     draft.user_id
   ).run();
-
 
   // Re-read after lifecycle handling to avoid relying on stale
   // state if another request changed the reservation concurrently.
@@ -686,57 +718,96 @@ export async function resumeRegistrationDraft({
     ? current.draft_expires_at
     : addDays(now, REGISTRATION_RETENTION_DAYS);
 
-  // For a new draft, the email identity and draft share the same
-  // expiry. For a legacy draft with NULL draft_expires_at, renew
-  // the original identity for 30 days without backfilling the
-  // legacy draft's lifecycle columns.
-  const renewed = await db.prepare(
-    `UPDATE user_auth_identities
-     SET
-       verification_status = 'PENDING',
-       expires_at = ?1,
-       encrypted_value = encrypted_value,
-       updated_at = ?2
-     WHERE identity_id = ?3
-       AND user_id = ?4
-       AND identity_type = 'EMAIL'
-       AND identity_scope = 'GLOBAL'
-       AND identity_hash = ?5
-       AND verification_status = 'EXPIRED'
-       AND verified_at IS NULL
-       AND EXISTS (
-         SELECT 1
-         FROM user_registration_reviews r
-         WHERE r.user_id = ?4
-           AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
-           AND r.draft_expired_at IS NULL
-           AND (
-             r.draft_expires_at IS NULL
-             OR r.draft_expires_at > ?2
-           )
-       )
-     RETURNING identity_id, expires_at`
-  ).bind(
-    renewedExpiry,
-    nowIso,
-    current.identity_id,
-    draft.user_id,
-    hashes.emailHash
-  ).first();
+  // Renew the original email identity in place. The identity ID
+  // is preserved; no replacement identity is created.
+  let renewed = null;
 
-  if (!renewed) {
-    // Another concurrent resume may have renewed the same row.
+  try {
+    renewed = await db.prepare(
+      `UPDATE user_auth_identities
+       SET
+         verification_status = 'PENDING',
+         expires_at = ?1,
+         updated_at = ?2
+       WHERE identity_id = ?3
+         AND user_id = ?4
+         AND identity_type = 'EMAIL'
+         AND identity_scope = 'GLOBAL'
+         AND identity_hash = ?5
+         AND verification_status = 'EXPIRED'
+         AND verified_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?4
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+             AND r.draft_expired_at IS NULL
+             AND (
+               r.draft_expires_at IS NULL
+               OR r.draft_expires_at > ?2
+             )
+         )
+       RETURNING identity_id, expires_at`
+    ).bind(
+      renewedExpiry,
+      nowIso,
+      current.identity_id,
+      draft.user_id,
+      hashes.emailHash
+    ).first();
+  } catch (error) {
+    if (!isUniqueConstraintError(error)) {
+      throw error;
+    }
+
+    // If a concurrent resume renewed this exact identity, accept
+    // that same row. Never create a second email identity.
     const latest = await db.prepare(
       `SELECT identity_id, expires_at
        FROM user_auth_identities
        WHERE identity_id = ?1
          AND user_id = ?2
+         AND identity_type = 'EMAIL'
+         AND identity_scope = 'GLOBAL'
+         AND identity_hash = ?3
          AND verification_status = 'PENDING'
-         AND expires_at > ?3
+         AND verified_at IS NULL
+         AND expires_at > ?4
        LIMIT 1`
     ).bind(
       current.identity_id,
       draft.user_id,
+      hashes.emailHash,
+      nowIso
+    ).first();
+
+    if (!latest) {
+      throw httpError(
+        "This email address is no longer available for registration.",
+        409
+      );
+    }
+
+    renewed = latest;
+  }
+
+  if (!renewed) {
+    const latest = await db.prepare(
+      `SELECT identity_id, expires_at
+       FROM user_auth_identities
+       WHERE identity_id = ?1
+         AND user_id = ?2
+         AND identity_type = 'EMAIL'
+         AND identity_scope = 'GLOBAL'
+         AND identity_hash = ?3
+         AND verification_status = 'PENDING'
+         AND verified_at IS NULL
+         AND expires_at > ?4
+       LIMIT 1`
+    ).bind(
+      current.identity_id,
+      draft.user_id,
+      hashes.emailHash,
       nowIso
     ).first();
 
@@ -747,15 +818,7 @@ export async function resumeRegistrationDraft({
       );
     }
 
-    return draftResponse({
-      userId: draft.user_id,
-      identityId: latest.identity_id,
-      emailStatus: "PENDING",
-      emailExpiresAt: latest.expires_at,
-      nationalIdDetailId: draft.national_id_detail_id,
-      whatsappDetailId: draft.whatsapp_detail_id,
-      resumed: true
-    });
+    renewed = latest;
   }
 
   return draftResponse({
