@@ -42,7 +42,9 @@ class Statement {
         row.invalidated_at !== null ||
         row.expires_at <= now ||
         row.attempt_count >= row.max_attempts
-      ) return null;
+      ) {
+        return null;
+      }
 
       row.attempt_count++;
 
@@ -101,6 +103,7 @@ class Statement {
 
     if (sql.includes("FROM registration_draft_email_claims")) {
       const [requestedUser, requestedIdentity] = this.args;
+
       return db.claim &&
         db.claim.user_id === requestedUser &&
         db.claim.identity_id === requestedIdentity
@@ -130,8 +133,10 @@ class Statement {
     const sql = this.sql;
     const a = this.args;
 
-    if (sql.includes("UPDATE auth_otp_requests") &&
-        sql.includes("SET invalidated_at")) {
+    if (
+      sql.includes("UPDATE auth_otp_requests") &&
+      sql.includes("SET invalidated_at")
+    ) {
       const [now, requestId] = a;
       const r = db.request;
 
@@ -148,7 +153,15 @@ class Statement {
     }
 
     if (sql.includes("UPDATE user_auth_identities")) {
-      const [now, requestedIdentity, requestedUser, hash, requestId, destinationHash] = a;
+      const [
+        now,
+        requestedIdentity,
+        requestedUser,
+        hash,
+        requestId,
+        destinationHash
+      ] = a;
+
       const i = db.identity;
       const r = db.request;
 
@@ -169,6 +182,7 @@ class Statement {
         i.verified_at = now;
         i.expires_at = null;
         i.updated_at = now;
+
         return { meta: { changes: 1 } };
       }
 
@@ -176,7 +190,16 @@ class Statement {
     }
 
     if (sql.includes("UPDATE users")) {
-      const [email, now, requestedUser, requestedIdentity, hash, requestId, destinationHash] = a;
+      const [
+        email,
+        now,
+        requestedUser,
+        requestedIdentity,
+        hash,
+        requestId,
+        destinationHash
+      ] = a;
+
       const u = db.user;
       const i = db.identity;
       const r = db.request;
@@ -195,6 +218,7 @@ class Statement {
       ) {
         u.email = email;
         u.updated_at = now;
+
         return { meta: { changes: 1 } };
       }
 
@@ -202,7 +226,16 @@ class Statement {
     }
 
     if (sql.includes("UPDATE user_registration_reviews")) {
-      const [now, requestedUser, email, requestedIdentity, hash, requestId, destinationHash] = a;
+      const [
+        now,
+        requestedUser,
+        email,
+        requestedIdentity,
+        hash,
+        requestId,
+        destinationHash
+      ] = a;
+
       const r = db.registrationReview;
       const u = db.user;
       const i = db.identity;
@@ -225,6 +258,7 @@ class Statement {
       ) {
         r.registration_status = "PENDING_REVIEW";
         r.updated_at = now;
+
         return { meta: { changes: 1 } };
       }
 
@@ -232,7 +266,14 @@ class Statement {
     }
 
     if (sql.includes("UPDATE registration_draft_email_claims")) {
-      const [now, requestedUser, requestedIdentity, hash, email] = a;
+      const [
+        now,
+        requestedUser,
+        requestedIdentity,
+        hash,
+        email
+      ] = a;
+
       const c = db.claim;
       const i = db.identity;
       const u = db.user;
@@ -251,15 +292,25 @@ class Statement {
       ) {
         c.claim_status = "CONVERTED";
         c.updated_at = now;
+
         return { meta: { changes: 1 } };
       }
 
       return { meta: { changes: 0 } };
     }
 
-    if (sql.includes("UPDATE auth_otp_requests") &&
-        sql.includes("SET consumed_at")) {
-      const [now, requestId, requestedUser, requestedIdentity, destinationHash] = a;
+    if (
+      sql.includes("UPDATE auth_otp_requests") &&
+      sql.includes("SET consumed_at")
+    ) {
+      const [
+        now,
+        requestId,
+        requestedUser,
+        requestedIdentity,
+        destinationHash
+      ] = a;
+
       const r = db.request;
       const c = db.claim;
 
@@ -287,7 +338,9 @@ class Statement {
         return { meta: { changes: 1 } };
       }
 
-      throw new Error("Registration OTP completion state is incomplete.");
+      throw new Error(
+        "Registration OTP completion state is incomplete."
+      );
     }
 
     throw new Error("Unexpected SQL: " + sql);
@@ -309,6 +362,14 @@ class MockD1 {
   }
 
   async batch(statements) {
+    // Inline draft-expiry processing contains six statements.
+    // Its side effects are tested separately in registration-lifecycle.test.js.
+    if (statements.length === 6) {
+      return statements.map(() => ({
+        meta: { changes: 0 }
+      }));
+    }
+
     const snapshot = structuredClone({
       request: this.request,
       identity: this.identity,
@@ -319,9 +380,11 @@ class MockD1 {
 
     try {
       const results = [];
+
       for (const statement of statements) {
         results.push(await statement.run());
       }
+
       return results;
     } catch (error) {
       Object.assign(this, snapshot);
@@ -355,7 +418,9 @@ async function createDb({ withClaim = false } = {}) {
   db.registrationReview = {
     user_id: userId,
     registration_status: "AWAITING_EMAIL_VERIFICATION",
-    draft_expires_at: new Date(now + 30 * 86400000).toISOString(),
+    draft_expires_at: new Date(
+      now + 30 * 86400000
+    ).toISOString(),
     draft_expired_at: null
   };
 
@@ -366,7 +431,9 @@ async function createDb({ withClaim = false } = {}) {
     identity_scope: "GLOBAL",
     identity_hash: identityHash,
     verification_status: "PENDING",
-    expires_at: new Date(now + 15 * 60000).toISOString()
+    expires_at: new Date(
+      now + 15 * 60000
+    ).toISOString()
   };
 
   db.request = {
@@ -382,7 +449,9 @@ async function createDb({ withClaim = false } = {}) {
       destinationHash,
       otp
     ),
-    expires_at: new Date(now + 5 * 60000).toISOString(),
+    expires_at: new Date(
+      now + 5 * 60000
+    ).toISOString(),
     attempt_count: 0,
     max_attempts: 5,
     consumed_at: null,
@@ -439,7 +508,10 @@ test("new draft converts active email claim before consuming OTP", async () => {
   assert.equal(result.emailClaimStatus, "CONVERTED");
   assert.equal(db.claim.claim_status, "CONVERTED");
   assert.ok(db.request.consumed_at);
-  assert.equal(db.registrationReview.registration_status, "PENDING_REVIEW");
+  assert.equal(
+    db.registrationReview.registration_status,
+    "PENDING_REVIEW"
+  );
 });
 
 test("inactive or expired email claim blocks verification", async () => {
@@ -481,6 +553,7 @@ test("registration trigger failure rolls back the batch", async () => {
 
   db.batch = async statements => {
     const altered = [...statements];
+
     altered[4] = {
       run: async () => {
         throw new Error(
@@ -488,6 +561,7 @@ test("registration trigger failure rolls back the batch", async () => {
         );
       }
     };
+
     return originalBatch(altered);
   };
 
