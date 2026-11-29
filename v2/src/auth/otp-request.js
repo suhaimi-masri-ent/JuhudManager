@@ -15,6 +15,10 @@ import {
   requireOtpSecrets
 } from "./otp-common.js";
 
+import {
+  expireRegistrationDraftIfDue
+} from "./registration-lifecycle.js";
+
 const OTP_LIFETIME_MINUTES = 5;
 const OTP_RESEND_SECONDS = 60;
 const OTP_MAX_ATTEMPTS = 5;
@@ -47,6 +51,18 @@ export async function requestRegistrationOtp({
     throw httpError("OTP delivery provider is not configured.", 503);
   }
 
+  const lifecycle = await expireRegistrationDraftIfDue({
+    db,
+    userId
+  });
+
+  if (lifecycle.expired) {
+    throw httpError(
+      "This registration draft has expired. Please contact Admin for assistance.",
+      409
+    );
+  }
+
   const normalized = normalizeEmail(destination);
 
   const { identityHash, destinationHash } =
@@ -72,6 +88,11 @@ export async function requestRegistrationOtp({
        AND u.account_status = 'DISABLED'
        AND u.email IS NULL
        AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+       AND r.draft_expired_at IS NULL
+       AND (
+         r.draft_expires_at IS NULL
+         OR r.draft_expires_at > ?4
+       )
      LIMIT 1`
   ).bind(
     identityId,
@@ -115,12 +136,6 @@ export async function requestRegistrationOtp({
     OTP_LIFETIME_MINUTES * 60
   );
 
-  // Invalidate the previous OTP only when a new request
-  // is eligible under the same rate and cooldown rules.
-  //
-  // This must happen before INSERT because the database
-  // permits only one active OTP per destination and purpose.
-
   const eligibility = `
     (
       SELECT COUNT(*)
@@ -155,6 +170,11 @@ export async function requestRegistrationOtp({
         AND u.account_status = 'DISABLED'
         AND u.email IS NULL
         AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+        AND r.draft_expired_at IS NULL
+        AND (
+          r.draft_expires_at IS NULL
+          OR r.draft_expires_at > ?9
+        )
     )
   `;
 
@@ -181,7 +201,8 @@ export async function requestRegistrationOtp({
       currentIso
     ),
 
-    // 2. Insert the replacement OTP.
+    // 2. Insert the replacement OTP only while the original
+    // email reservation and registration draft remain eligible.
     db.prepare(
       `INSERT INTO auth_otp_requests (
          otp_request_id,
@@ -236,6 +257,11 @@ export async function requestRegistrationOtp({
              AND u.account_status = 'DISABLED'
              AND u.email IS NULL
              AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+             AND r.draft_expired_at IS NULL
+             AND (
+               r.draft_expires_at IS NULL
+               OR r.draft_expires_at > ?14
+             )
          )`
     ).bind(
       otpRequestId,
