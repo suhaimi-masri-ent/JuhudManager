@@ -1,8 +1,8 @@
 # JuhudManager V2 — Consolidated Module Requirements
 
 **Document ID:** JMV2-MOD-001  
-**Version:** 1.2  
-**Date:** 28 November 2026  
+**Version:** 1.3  
+**Date:** 29 November 2026  
 **Status:** Consolidated Working Baseline — For Review
 
 ---
