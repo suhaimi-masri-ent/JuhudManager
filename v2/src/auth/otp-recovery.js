@@ -1,6 +1,6 @@
 
-
 import {
+  constantTimeEqual,
   decryptValue,
   generateOtp,
   hashOtp,
@@ -206,8 +206,8 @@ export async function requestRegistrationRecoveryOtp({
       normalizedOriginalEmail
     );
 
-  // Do not send to a supplied address unless it is exactly
-  // the original identity's verified HMAC destination.
+  // Never send recovery OTP to an address other than the
+  // original email identity stored in the database.
   if (
     identityHash !== claim.email_hash ||
     normalizedOriginalEmail !== normalizedEmail
@@ -239,7 +239,7 @@ export async function requestRegistrationRecoveryOtp({
   );
 
   const results = await db.batch([
-    // Invalidate the previous active recovery OTP only when
+    // 1. Invalidate the previous active OTP only when
     // the new request passes rate and cooldown checks.
     db.prepare(
       `UPDATE registration_recovery_otp_requests
@@ -283,7 +283,7 @@ export async function requestRegistrationRecoveryOtp({
       claim.identity_id
     ),
 
-    // Insert the new OTP only if all conditions still hold.
+    // 2. Insert the replacement OTP only if all conditions hold.
     db.prepare(
       `INSERT INTO registration_recovery_otp_requests (
          recovery_otp_id,
@@ -389,8 +389,11 @@ export async function requestRegistrationRecoveryOtp({
 /**
  * Verify a recovery OTP and issue a one-use grant.
  *
- * OTP consumption and grant creation are performed in one
- * atomic D1 batch. The grant is valid for exactly 10 minutes.
+ * Any previous unconsumed grant is invalidated before the
+ * replacement grant is inserted. This is required by the
+ * database's one-active-grant-per-claim unique index.
+ *
+ * Grant creation and OTP consumption are atomic.
  */
 export async function verifyRegistrationRecoveryOtp({
   db,
@@ -486,7 +489,7 @@ export async function verifyRegistrationRecoveryOtp({
     String(otp)
   );
 
-  if (candidateHash !== row.otp_hash) {
+  if (!constantTimeEqual(candidateHash, row.otp_hash)) {
     const updated = await db.prepare(
       `UPDATE registration_recovery_otp_requests
        SET
@@ -530,7 +533,49 @@ export async function verifyRegistrationRecoveryOtp({
   );
 
   const results = await db.batch([
-    // Create the grant only while the OTP and draft remain valid.
+    // 1. Invalidate every previous active grant for this claim.
+    // This includes expired grants because the unique index
+    // considers them active until consumed or invalidated.
+    db.prepare(
+      `UPDATE registration_recovery_grants
+       SET invalidated_at = ?1
+       WHERE claim_id = ?2
+         AND user_id = ?3
+         AND consumed_at IS NULL
+         AND invalidated_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM registration_recovery_otp_requests o
+           INNER JOIN registration_draft_email_claims c
+             ON c.claim_id = o.claim_id
+            AND c.user_id = o.user_id
+            AND c.identity_id = o.identity_id
+           INNER JOIN user_registration_reviews r
+             ON r.user_id = c.user_id
+           WHERE o.recovery_otp_id = ?4
+             AND o.claim_id = ?2
+             AND o.user_id = ?3
+             AND o.identity_id = ?5
+             AND o.consumed_at IS NULL
+             AND o.invalidated_at IS NULL
+             AND o.expires_at > ?1
+             AND o.attempt_count < o.max_attempts
+             AND c.claim_status = 'ACTIVE'
+             AND c.expires_at > ?1
+             AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+             AND r.draft_expired_at IS NULL
+             AND r.draft_expires_at > ?1
+         )`
+    ).bind(
+      currentTime,
+      claim.claim_id,
+      claim.user_id,
+      row.recovery_otp_id,
+      claim.identity_id
+    ),
+
+    // 2. Create the replacement grant only while the OTP
+    // and registration draft remain eligible.
     db.prepare(
       `INSERT INTO registration_recovery_grants (
          grant_id,
@@ -577,7 +622,7 @@ export async function verifyRegistrationRecoveryOtp({
       claim.identity_id
     ),
 
-    // Consume the OTP last, only if the grant was inserted.
+    // 3. Consume the OTP last, only if the new grant exists.
     db.prepare(
       `UPDATE registration_recovery_otp_requests
        SET consumed_at = ?1
@@ -612,8 +657,8 @@ export async function verifyRegistrationRecoveryOtp({
   ]);
 
   if (
-    (results?.[0]?.meta?.changes ?? 0) !== 1 ||
-    (results?.[1]?.meta?.changes ?? 0) !== 1
+    (results?.[1]?.meta?.changes ?? 0) !== 1 ||
+    (results?.[2]?.meta?.changes ?? 0) !== 1
   ) {
     throw httpError(
       "Recovery could not be completed. Please request a new recovery OTP.",
@@ -723,7 +768,7 @@ export async function continueRegistrationRecovery({
   );
 
   const results = await db.batch([
-    // Renew the same email identity, never create a replacement.
+    // 1. Renew the same email identity, never create a replacement.
     db.prepare(
       `UPDATE user_auth_identities
        SET
@@ -766,7 +811,7 @@ export async function continueRegistrationRecovery({
       grantHash
     ),
 
-    // Consume the grant last, only after identity renewal.
+    // 2. Consume the grant last, only after identity renewal.
     db.prepare(
       `UPDATE registration_recovery_grants
        SET consumed_at = ?1
