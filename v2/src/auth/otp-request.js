@@ -40,7 +40,12 @@ export async function requestRegistrationOtp({
     throw new Error("Encryption secret is not configured.");
   }
 
-  if (!userId || !identityId) {
+  if (
+    typeof userId !== "string" ||
+    !userId.trim() ||
+    typeof identityId !== "string" ||
+    !identityId.trim()
+  ) {
     throw httpError("User ID and identity ID are required.", 400);
   }
 
@@ -71,13 +76,20 @@ export async function requestRegistrationOtp({
   const currentTime = new Date();
   const currentIso = currentTime.toISOString();
 
+  // Confirm the original 15-minute email reservation,
+  // the registration draft and its longer-lived email claim.
   const identity = await db.prepare(
-    `SELECT i.identity_id
+    `SELECT
+       i.identity_id,
+       c.claim_id
      FROM user_auth_identities i
      INNER JOIN users u
        ON u.user_id = i.user_id
      INNER JOIN user_registration_reviews r
        ON r.user_id = u.user_id
+     INNER JOIN registration_draft_email_claims c
+       ON c.user_id = u.user_id
+      AND c.identity_id = i.identity_id
      WHERE i.identity_id = ?1
        AND i.user_id = ?2
        AND i.identity_type = 'EMAIL'
@@ -89,10 +101,9 @@ export async function requestRegistrationOtp({
        AND u.email IS NULL
        AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
        AND r.draft_expired_at IS NULL
-       AND (
-         r.draft_expires_at IS NULL
-         OR r.draft_expires_at > ?4
-       )
+       AND r.draft_expires_at > ?4
+       AND c.claim_status = 'ACTIVE'
+       AND c.expires_at > ?4
      LIMIT 1`
   ).bind(
     identityId,
@@ -103,7 +114,7 @@ export async function requestRegistrationOtp({
 
   if (!identity) {
     throw httpError(
-      "Email reservation is invalid, expired or no longer eligible.",
+      "Email reservation or registration email claim is invalid, expired or no longer eligible.",
       409
     );
   }
@@ -136,6 +147,8 @@ export async function requestRegistrationOtp({
     OTP_LIFETIME_MINUTES * 60
   );
 
+  // The same eligibility conditions are checked again
+  // inside the D1 batch to prevent stale-request issuance.
   const eligibility = `
     (
       SELECT COUNT(*)
@@ -160,6 +173,9 @@ export async function requestRegistrationOtp({
         ON u.user_id = i.user_id
       INNER JOIN user_registration_reviews r
         ON r.user_id = u.user_id
+      INNER JOIN registration_draft_email_claims c
+        ON c.user_id = u.user_id
+       AND c.identity_id = i.identity_id
       WHERE i.identity_id = ?6
         AND i.user_id = ?7
         AND i.identity_type = 'EMAIL'
@@ -171,15 +187,15 @@ export async function requestRegistrationOtp({
         AND u.email IS NULL
         AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
         AND r.draft_expired_at IS NULL
-        AND (
-          r.draft_expires_at IS NULL
-          OR r.draft_expires_at > ?9
-        )
+        AND r.draft_expires_at > ?9
+        AND c.claim_status = 'ACTIVE'
+        AND c.expires_at > ?9
     )
   `;
 
   const results = await db.batch([
-    // 1. Invalidate the previous active OTP, if eligible.
+    // 1. Invalidate the previous active OTP only when
+    // cooldown, rate limit and registration eligibility allow it.
     db.prepare(
       `UPDATE auth_otp_requests
        SET invalidated_at = ?1
@@ -201,8 +217,7 @@ export async function requestRegistrationOtp({
       currentIso
     ),
 
-    // 2. Insert the replacement OTP only while the original
-    // email reservation and registration draft remain eligible.
+    // 2. Insert a replacement OTP only if all checks still pass.
     db.prepare(
       `INSERT INTO auth_otp_requests (
          otp_request_id,
@@ -247,6 +262,9 @@ export async function requestRegistrationOtp({
              ON u.user_id = i.user_id
            INNER JOIN user_registration_reviews r
              ON r.user_id = u.user_id
+           INNER JOIN registration_draft_email_claims c
+             ON c.user_id = u.user_id
+            AND c.identity_id = i.identity_id
            WHERE i.identity_id = ?3
              AND i.user_id = ?2
              AND i.identity_type = 'EMAIL'
@@ -258,10 +276,9 @@ export async function requestRegistrationOtp({
              AND u.email IS NULL
              AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
              AND r.draft_expired_at IS NULL
-             AND (
-               r.draft_expires_at IS NULL
-               OR r.draft_expires_at > ?14
-             )
+             AND r.draft_expires_at > ?14
+             AND c.claim_status = 'ACTIVE'
+             AND c.expires_at > ?14
          )`
     ).bind(
       otpRequestId,
@@ -299,6 +316,7 @@ export async function requestRegistrationOtp({
       expiresInMinutes: OTP_LIFETIME_MINUTES
     });
   } catch {
+    // Never leave an undelivered OTP active.
     await db.prepare(
       `UPDATE auth_otp_requests
        SET invalidated_at = ?1
@@ -320,6 +338,8 @@ export async function requestRegistrationOtp({
     requestId: otpRequestId,
     destinationType: "EMAIL",
     expiresAt,
-    resendAfterSeconds: OTP_RESEND_SECONDS
+    expiresInMinutes: OTP_LIFETIME_MINUTES,
+    resendAfterSeconds: OTP_RESEND_SECONDS,
+    maxAttempts: OTP_MAX_ATTEMPTS
   };
 }
