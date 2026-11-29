@@ -198,9 +198,15 @@ export async function verifyRegistrationOtp({
     );
   }
 
-  // All four statements execute in one D1 batch.
-  // The final statement consumes the OTP.
-  // The database trigger validates the completed state.
+  // All statements execute in one atomic D1 batch.
+  //
+  // 1. Verify the pending email identity.
+  // 2. Store the verified email on the user account.
+  // 3. Move registration into Admin review.
+  // 4. Convert the draft email claim, if one exists.
+  // 5. Consume the OTP LAST.
+  //
+  // Legacy drafts without an email claim remain supported.
 
   let results;
 
@@ -285,8 +291,6 @@ export async function verifyRegistrationOtp({
       ),
 
       // 3. Move registration into Admin review.
-      // The draft expiry guard is repeated here so that a
-      // deadline crossed during verification cannot complete.
       db.prepare(
         `UPDATE user_registration_reviews
          SET
@@ -339,7 +343,49 @@ export async function verifyRegistrationOtp({
         destinationHash
       ),
 
-      // 4. Consume the OTP LAST.
+      // 4. Convert the active draft email claim.
+      // No claim row is expected for legacy registrations.
+      db.prepare(
+        `UPDATE registration_draft_email_claims
+         SET
+           claim_status = 'CONVERTED',
+           updated_at = ?1
+         WHERE user_id = ?2
+           AND identity_id = ?3
+           AND email_hash = ?4
+           AND claim_status = 'ACTIVE'
+           AND EXISTS (
+             SELECT 1
+             FROM user_auth_identities i
+             WHERE i.identity_id = ?3
+               AND i.user_id = ?2
+               AND i.identity_type = 'EMAIL'
+               AND i.identity_scope = 'GLOBAL'
+               AND i.identity_hash = ?4
+               AND i.verification_status = 'VERIFIED'
+               AND i.verified_at IS NOT NULL
+               AND i.expires_at IS NULL
+           )
+           AND EXISTS (
+             SELECT 1
+             FROM users u
+             INNER JOIN user_registration_reviews r
+               ON r.user_id = u.user_id
+             WHERE u.user_id = ?2
+               AND u.email = ?5
+               AND u.account_status = 'DISABLED'
+               AND r.registration_status = 'PENDING_REVIEW'
+           )`
+      ).bind(
+        currentTime,
+        userId,
+        identityId,
+        identityHash,
+        normalized
+      ),
+
+      // 5. Consume the OTP LAST.
+      // The database trigger validates the completed state.
       db.prepare(
         `UPDATE auth_otp_requests
          SET consumed_at = ?1
@@ -389,7 +435,7 @@ export async function verifyRegistrationOtp({
   const identityChanges = results?.[0]?.meta?.changes ?? 0;
   const userChanges = results?.[1]?.meta?.changes ?? 0;
   const reviewChanges = results?.[2]?.meta?.changes ?? 0;
-  const otpChanges = results?.[3]?.meta?.changes ?? 0;
+  const otpChanges = results?.[4]?.meta?.changes ?? 0;
 
   if (
     identityChanges !== 1 ||
@@ -405,11 +451,11 @@ export async function verifyRegistrationOtp({
 
   return {
     verified: true,
-    destinationType: "EMAIL",
+    destinationType: 'EMAIL',
     identityId,
-    identityStatus: "VERIFIED",
+    identityStatus: 'VERIFIED',
     emailUpdated: true,
-    registrationStatus: "PENDING_REVIEW",
-    nextStep: "SET_PASSWORD"
+    registrationStatus: 'PENDING_REVIEW',
+    nextStep: 'SET_PASSWORD'
   };
 }
