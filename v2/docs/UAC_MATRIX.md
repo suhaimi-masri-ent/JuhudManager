@@ -2,11 +2,11 @@
 # JUHUDMANAGER V2 — USER ACCESS CONTROL MATRIX (UAC)
 
 **Document ID:** UAC-V2  
-**Version:** 2.1 — Consolidated Authorization Baseline  
+**Version:** 2.2 — Registration and LIMITED Access Alignment  
 **Status:** REQUIREMENTS BASELINE — FOR REVIEW  
 **Scope:** Authentication, account access, system roles, administrative appointments, delegation, resource permissions and authorization  
 **Applies to:** JuhudManager V2  
-**Last Updated:** 28 November 2026  
+**Last Updated:** 29 November 2026  
 **Repository Path:** `v2/docs/UAC_MATRIX.md`
 
 ---
@@ -50,6 +50,9 @@ The following principles apply throughout V2:
 - A decision-maker must not overwrite the independent assessment or approval records used to support a decision.
 - Historical access must be distinguished from current operational access.
 - Authorization must be checked again when a sensitive action is submitted, not only when a page is opened.
+- Registration status, account status, access level and role must remain separate.
+- `LIMITED` access must be restricted to the user's own basic profile.
+- No registration method may bypass identity conflict, account security or authorization controls.
 
 ## 3. Authentication, Account Status and Access Level
 
@@ -96,33 +99,59 @@ Access Level is a derived authorization state, not a database role.
 | Access Level | Condition | Baseline Access |
 |---|---|---|
 | `PUBLIC` | No authenticated session | Public registration and authentication endpoints |
-| `LIMITED` | Eligible verified user awaiting registration review, subject to account policy | Own permitted profile and registration functions |
+| `LIMITED` | Eligible account permitted to access its own basic profile while awaiting the required review or approval | Own basic profile view and permitted basic profile updates only |
 | `FULL` | Registration approved and account active | Functions permitted by assigned roles, appointments and resource relationships |
 
-`LIMITED` does not mean that every `DISABLED` account may log in.
+`LIMITED` does not mean that every `DISABLED` or `SUSPENDED` account may log in.
 
-The system must distinguish an eligible pending-review account from an account disabled for security, administrative or other reasons.
+The system must distinguish an eligible pending-review account from an account disabled or suspended for security, administrative or other reasons.
+
+`LIMITED` is not a role and must not be stored or interpreted as a role assignment.
 
 ### 3.4 LIMITED Access
 
-A LIMITED user may, where account policy permits:
+A LIMITED user may only:
 
-- View their own profile.
-- Update permitted fields in their own profile.
-- View their own registration status.
-- Change their own password where permitted.
-- Manage their own sessions where supported.
-- Complete permitted registration-related actions.
+- View their own basic profile.
+- Update permitted basic fields in their own profile.
 
-A LIMITED user may not:
+The permitted basic profile fields are:
 
-- Access Jemaah operational functions.
-- Access Takaza operational functions.
-- Access Syukbah operational functions.
-- Create or update Rekod Amal unless explicitly permitted.
-- Access administrative functions.
-- Access another user's private information or records.
-- Obtain access to operational records through a pending appointment.
+- Full Name.
+- Date of Birth.
+- Residential Address.
+- Profile Photo.
+
+The following restrictions apply:
+
+- The user may only access their own profile.
+- The user must not access another user's profile or private records.
+- The user must not edit National ID or issuing-country identity details.
+- The user must not change email or WhatsApp through ordinary profile editing.
+- Email and WhatsApp changes must use their separate verification workflows.
+- The user must not access Jemaah operational functions.
+- The user must not access Takaza operational functions.
+- The user must not access Syukbah operational functions.
+- The user must not access Rekod Amal or other operational modules.
+- The user must not access administrative functions.
+- The user must not exercise permissions through a pending appointment.
+- The user must not manage role assignments, appointments or delegation.
+- The user must not use LIMITED access to bypass registration review or approval.
+
+The following functions are not part of the LIMITED baseline:
+
+- Viewing registration status as a separate registration-management function.
+- Changing passwords.
+- Managing or terminating sessions.
+- Completing registration actions.
+- Managing identity claims.
+- Submitting administrative requests through protected operational modules.
+
+Authentication, logout and security endpoints may be made available only where strictly necessary to establish or terminate a session. Their availability does not grant additional application access.
+
+All LIMITED restrictions must be enforced by the backend/API. Hiding menu items or buttons on the frontend is not sufficient.
+
+An account with status `DISABLED` or `SUSPENDED` must not obtain LIMITED access.
 
 ### 3.5 FULL Access
 
@@ -471,15 +500,17 @@ Legend:
 
 | Function | PUBLIC | LIMITED | AHBAB | ADMIN | SUPER_ADMIN |
 |---|---|---|---|---|---|
-| Start registration | Allow | — | — | — | — |
-| Request registration email OTP | Allow | — | — | — | — |
-| Verify registration email OTP | Allow | — | — | — | — |
+| Start registration — Method A | Allow | — | — | — | — |
+| Start registration — Method B | Allow | — | — | — | — |
+| Request registration email OTP — Method A | Allow | — | — | — | — |
+| Verify registration email OTP — Method A | Allow | — | — | — | — |
+| Submit National ID for Method B | Allow | — | — | — | — |
 | Login | Allow | Conditional | Allow | Allow | Allow |
-| View own registration status | — | Allow | Allow | Allow | Allow |
-| View own profile | — | Allow | Allow | Allow | Allow |
-| Update own permitted profile fields | — | Allow | Allow | Allow | Allow |
-| Change own password | — | Conditional | Allow | Allow | Allow |
-| Manage own sessions | — | Conditional | Allow | Allow | Allow |
+| View own basic profile | — | Allow | Allow | Allow | Allow |
+| Update own permitted basic profile fields | — | Allow | Allow | Allow | Allow |
+| View own registration status | — | — | Allow | Allow | Allow |
+| Change own password | — | — | Allow | Allow | Allow |
+| Manage own sessions | — | — | Allow | Allow | Allow |
 | Access own Jemaah records | — | — | Conditional | Conditional | Conditional |
 | Access own Takaza records | — | — | Conditional | Conditional | Conditional |
 | Access Syukbah discussion | — | — | Conditional | Conditional | Conditional |
@@ -500,9 +531,16 @@ Legend:
 
 This table describes role-level capability categories only.
 
-Appointment and resource-level checks are still mandatory.
+Important restrictions:
 
-A table entry does not override account status, scope restrictions, ownership rules or special approval requirements.
+- PUBLIC registration permissions do not imply authenticated operational access.
+- Method A email OTP is not required for Method B.
+- Method B must follow its National ID and Admin verification workflow.
+- LIMITED access is restricted to own basic profile view and permitted updates.
+- LIMITED does not inherit registration, password-management or session-management permissions merely because the account is awaiting review.
+- A table entry does not override account status, scope restrictions, ownership rules or special approval requirements.
+
+Appointment and resource-level checks are still mandatory.
 
 ## 7. Resource-Level Authorization
 
@@ -789,6 +827,7 @@ Verify:
 - Access eligibility.
 - Any applicable security restriction.
 - Whether the endpoint is specifically permitted for the current account state.
+- Whether LIMITED access is restricted to its approved basic-profile operations.
 
 ### Layer 3 — Role
 
@@ -829,24 +868,88 @@ The order of checks must not permit a later layer to override a failed authentic
 
 ## 11. Registration and Account-State Relationship
 
-The registration lifecycle is:
+Registration Method A and Method B must be treated as separate registration paths.
 
-1. Registration is submitted.
-2. Email OTP is verified.
-3. Registration status becomes `PENDING_REVIEW`.
-4. The user sets an initial password according to the authentication workflow.
-5. Eligible users may receive LIMITED access while awaiting review.
-6. ADMIN or SUPER_ADMIN reviews the registration within the authorized scope.
-7. Approval changes the account to `ACTIVE` and grants FULL access according to assigned roles.
-8. Rejection leaves the account `DISABLED` and blocks normal login/access.
+### 11.1 Method A — Registration with Email
+
+1. User submits the initial registration using email.
+2. System checks for an existing registration or conflicting identity.
+3. System creates or resumes the appropriate registration record.
+4. Email OTP is requested and verified.
+5. National ID and WhatsApp may be added later through their respective controlled verification workflows.
+6. Registration proceeds to the applicable review or approval stage.
+7. An eligible user may receive LIMITED access while awaiting the required review.
+8. LIMITED access remains restricted to own basic profile view and permitted updates.
+
+National ID and WhatsApp must not be mandatory fields for starting Method A.
+
+Email verification does not automatically verify National ID or WhatsApp.
+
+### 11.2 Method B — Registration without Email and WhatsApp
+
+1. User submits registration using National ID and password.
+2. System checks for an existing registration or identity conflict.
+3. System creates or resumes the appropriate registration record.
+4. National ID is subject to Admin verification.
+5. The account remains subject to the applicable review and approval process.
+6. The account must not receive FULL access before the required Admin verification and approval.
+7. Any permitted interim access must follow the LIMITED restrictions in Section 3.4.
+
+Email and WhatsApp must not be mandatory fields for starting Method B.
+
+### 11.3 Duplicate and Identity Conflict Handling
+
+For both registration methods:
+
+- Existing incomplete registration must be detected before a new registration is created.
+- Repeated submission and network retry must not create duplicate accounts or identity claims.
+- A user must be guided to resume an eligible existing registration where appropriate.
+- The system must not decide ownership of a conflicting National ID or WhatsApp claim based on earliest registration time.
+- Identity conflicts must be referred to an authorized Admin for evidence-based investigation.
+- The system must not disclose another claimant's private account information.
+- All identity conflict decisions must be audited.
+- Expired registration and identity release must be handled as separate processes.
+
+### 11.4 Registration Review and Access
 
 Registration statuses must remain distinct from account statuses.
 
-Do not introduce a `REJECTED` account status.
+The registration lifecycle may include:
 
-Rejection is represented by `registration_status = 'REJECTED'`, while the account remains `DISABLED`.
+- `AWAITING_EMAIL_VERIFICATION`
+- `PENDING_REVIEW`
+- `APPROVED`
+- `REJECTED`
+- `EXPIRED`
+- `CANCELLED`
+
+The account lifecycle includes:
+
+- `ACTIVE`
+- `DISABLED`
+- `SUSPENDED`
+
+The access level includes:
+
+- `PUBLIC`
+- `LIMITED`
+- `FULL`
+
+These values must not be treated as interchangeable.
 
 Approval of registration does not automatically grant every functional appointment or resource permission.
+
+A user must receive the appropriate role and authorization through the applicable process.
+
+### 11.5 Rejection
+
+A rejected registration must not receive operational access.
+
+Rejection is represented by the applicable registration status, such as `REJECTED`.
+
+Do not introduce a `REJECTED` account status.
+
+The account status and any resulting access restriction must follow the approved account lifecycle.
 
 ## 12. Password and Session Security
 
@@ -880,6 +983,10 @@ Session policy:
 - Revoked sessions must no longer authorize requests.
 - Account disablement or suspension must terminate active sessions and revoke related tokens.
 - A password reset must revoke existing sessions and related tokens.
+
+LIMITED access does not automatically include password change or session-management permissions.
+
+Any authentication or security endpoint made available to a LIMITED account must be explicitly authorized and must not grant access to unrelated application functions.
 
 ## 13. Account Disablement, Suspension and Reactivation
 
@@ -984,6 +1091,14 @@ For example:
 - Bulk operations must apply authorization to every affected record.
 - Background jobs and scheduled tasks must enforce equivalent scope and permission rules.
 - Any system-initiated action must be distinguishable from a human actor in audit records.
+- LIMITED profile endpoints must verify ownership using the authenticated server-side user identity.
+- LIMITED profile update endpoints must enforce the exact field allowlist in Section 3.4.
+- LIMITED endpoints must reject attempts to update National ID, email, WhatsApp, role, account status or access level.
+- LIMITED endpoints must not expose other users' records through search, listing, filtering or indirect relationships.
+- Registration Method A must not require National ID or WhatsApp at initial submission.
+- Registration Method B must not require email or WhatsApp at initial submission.
+- Registration and resume endpoints must apply duplicate detection, idempotency and identity conflict controls.
+- Identity release must use an authorized workflow and preserve audit history.
 
 ## 15. Audit Requirements
 
@@ -1011,6 +1126,13 @@ The system must audit:
 - Sensitive data access where required.
 - Exceptional access.
 - Changes to country, organization, Syukbah or Takaza scope.
+- Registration cancellation.
+- Registration expiry.
+- Identity conflict investigation and decision.
+- Identity claim release.
+- Changes to registration retention settings.
+- LIMITED profile updates where audit policy requires them.
+- Attempts to perform prohibited LIMITED operations.
 
 Audit records must preserve:
 
@@ -1044,21 +1166,24 @@ The following matters remain open or require further detail.
 
 1. Whether every approved registration automatically receives the `AHBAB` role or requires a controlled assignment workflow.
 2. Exact administrative scope for user management, role assignment and audit-log access.
-3. Field-level profile update permissions for LIMITED users.
-4. Complete resource-level permissions for each Jemaah operation.
-5. Complete resource-level permissions for each Takaza operation.
-6. Supervisor eligibility and authority.
-7. Admin Syukbah appointment and termination authority.
-8. Deputy Syukbah acting and delegation rules.
-9. Additional Country Syukbah approval authority.
-10. Exceptional SUPER_ADMIN break-glass access, if required.
-11. Reactivation and rejoining edge cases.
-12. Detailed permission rules for historical records after withdrawal, removal or account disablement.
-13. Detailed permission rules for records after Takaza completion.
-14. Exact access policy for archived records and historical reports.
-15. Any additional temporary appointment types and their permission boundaries.
+3. Complete resource-level permissions for each Jemaah operation.
+4. Complete resource-level permissions for each Takaza operation.
+5. Supervisor eligibility and authority.
+6. Admin Syukbah appointment and termination authority.
+7. Deputy Syukbah acting and delegation rules.
+8. Additional Country Syukbah approval authority.
+9. Exceptional SUPER_ADMIN break-glass access, if required.
+10. Reactivation and rejoining edge cases.
+11. Detailed permission rules for historical records after withdrawal, removal or account disablement.
+12. Detailed permission rules for records after Takaza completion.
+13. Exact access policy for archived records and historical reports.
+14. Any additional temporary appointment types and their permission boundaries.
+15. Detailed Admin-assisted identity verification and recovery procedures for Method B.
+16. Exact field-level validation and verification rules for National ID by issuing country.
 
-Until these details are explicitly decided, implementation must not assume broader permissions.
+The LIMITED basic profile field allowlist is established in Section 3.4 and must not be broadened without an approved decision.
+
+Until unresolved matters are explicitly decided, implementation must not assume broader permissions.
 
 The following matters are already established and must not be reopened merely because their detailed implementation is pending:
 
@@ -1075,6 +1200,10 @@ The following matters are already established and must not be reopened merely be
 - A valid withdrawal request cannot be blocked by Admin.
 - Withdrawal and removal are distinct participation outcomes.
 - Password Reset does not reactivate a DISABLED or SUSPENDED account.
+- Registration Method A starts with email and does not require National ID or WhatsApp initially.
+- Registration Method B starts with National ID and password and does not require email or WhatsApp.
+- Identity conflicts must not be decided by earliest registration time.
+- LIMITED access is restricted to the user's own basic profile view and permitted updates.
 
 ## 17. Related Documents
 
@@ -1082,6 +1211,7 @@ The following matters are already established and must not be reopened merely be
 - `OPEN_DECISIONS_REGISTER.md`
 - `MODULE_REQUIREMENTS.md`
 - `AUTH.md`
+- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
 - `JMV2001-Ahbab-Profile-Account-Management.md`
 - `JMV2002-Organization-Structure-Governance.md`
 - `JMV2003-Syukbah-Management.md`
@@ -1099,9 +1229,10 @@ If a conflict exists:
 3. This UAC document defines authorization principles and permission boundaries.
 4. Organization documents define organizational structure and governance.
 5. Module documents define operational requirements and workflows.
-6. Authentication requirements are defined in `AUTH.md`.
-7. Dashboard and navigation documents define presentation, not authorization.
-8. Open decisions must remain `OPEN`, `PENDING`, `PROVISIONAL` or `ON HOLD` until resolved.
+6. Authentication and registration requirements are defined in `AUTH.md`.
+7. Registration lifecycle requirements are defined in `ISSUE-11-REGISTRATION-LIFECYCLE.md`.
+8. Dashboard and navigation documents define presentation, not authorization.
+9. Open decisions must remain `OPEN`, `PENDING`, `PROVISIONAL` or `ON HOLD` until resolved.
 
 A module document must not grant permissions that contradict the approved UAC baseline.
 
@@ -1149,6 +1280,14 @@ Working rules:
 - Never assume account reactivation automatically restores Takaza participation.
 - Never allow historical access to imply operational write access.
 - Never allow a user to access another person's private records without an authorized relationship or permission.
+- Never allow LIMITED to access operational modules.
+- Never allow LIMITED to update National ID, email or WhatsApp through ordinary profile editing.
+- Never allow LIMITED to manage sessions, passwords or registration actions unless a separate approved security endpoint explicitly permits that operation.
+- Never require National ID and WhatsApp to start Method A.
+- Never require email and WhatsApp to start Method B.
+- Never decide identity ownership solely by earliest registration time.
+- Never release National ID or WhatsApp claims merely because a registration draft expires.
+- Never treat registration expiry and identity release as the same action.
 - Never claim implementation is complete without verified source code, tests and deployment evidence.
 - Preserve all sensitive decisions and authorization changes in audit history.
 - Deny by default whenever authorization cannot be established.
@@ -1156,8 +1295,8 @@ Working rules:
 ---
 
 **Document Status:** REQUIREMENTS BASELINE — FOR REVIEW  
-**Version:** 2.1  
-**Last Updated:** 28 November 2026  
-**Next Review:** Role Assignment Policy, Administrative Scope, Supervisor Authority, Deputy Delegation, Historical Record Access and Remaining Resource-Level Permissions.
+**Version:** 2.2  
+**Last Updated:** 29 November 2026  
+**Next Review:** Role Assignment Policy, Administrative Scope, Supervisor Authority, Deputy Delegation, Historical Record Access, Method B verification workflow and Remaining Resource-Level Permissions.
 
 **End of document.**
