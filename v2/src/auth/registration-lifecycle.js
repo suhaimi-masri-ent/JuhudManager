@@ -19,24 +19,6 @@ function dueDraftExistsSql() {
   `;
 }
 
-/**
- * Expire one registration draft when its configured retention
- * deadline has passed.
- *
- * This operation:
- * - invalidates registration OTP requests;
- * - invalidates recovery OTP requests;
- * - invalidates unused recovery grants;
- * - expires the pending authentication email identity;
- * - expires the active registration email claim;
- * - marks the registration review as expired.
- *
- * National ID and WhatsApp identity details are deliberately
- * preserved. No user or identity-detail record is deleted.
- *
- * The review row is updated last so that all preceding updates
- * use the same eligibility predicate inside the D1 batch.
- */
 export async function expireRegistrationDraftIfDue({
   db,
   userId,
@@ -46,10 +28,7 @@ export async function expireRegistrationDraftIfDue({
     throw new Error("A valid database binding is required.");
   }
 
-  if (
-    typeof userId !== "string" ||
-    !userId.trim()
-  ) {
+  if (typeof userId !== "string" || !userId.trim()) {
     throw new Error("A valid user ID is required.");
   }
 
@@ -58,7 +37,7 @@ export async function expireRegistrationDraftIfDue({
   const dueDraft = dueDraftExistsSql();
 
   const results = await db.batch([
-    // 1. Invalidate registration OTP requests.
+    // 1. Registration OTPs.
     db.prepare(
       `UPDATE auth_otp_requests
        SET invalidated_at = ?1
@@ -69,7 +48,7 @@ export async function expireRegistrationDraftIfDue({
          AND EXISTS (${dueDraft})`
     ).bind(timestamp, normalizedUserId),
 
-    // 2. Invalidate active recovery OTP requests.
+    // 2. Recovery OTPs.
     db.prepare(
       `UPDATE registration_recovery_otp_requests
        SET invalidated_at = ?1
@@ -79,7 +58,7 @@ export async function expireRegistrationDraftIfDue({
          AND EXISTS (${dueDraft})`
     ).bind(timestamp, normalizedUserId),
 
-    // 3. Invalidate unused recovery grants.
+    // 3. Recovery grants.
     db.prepare(
       `UPDATE registration_recovery_grants
        SET invalidated_at = ?1
@@ -89,7 +68,7 @@ export async function expireRegistrationDraftIfDue({
          AND EXISTS (${dueDraft})`
     ).bind(timestamp, normalizedUserId),
 
-    // 4. Expire the temporary authentication email identity.
+    // 4. Temporary pending email identity.
     db.prepare(
       `UPDATE user_auth_identities
        SET
@@ -102,8 +81,7 @@ export async function expireRegistrationDraftIfDue({
          AND EXISTS (${dueDraft})`
     ).bind(timestamp, normalizedUserId),
 
-    // 5. Expire the long-lived registration email claim.
-    // released_at is required by migration 0024 for EXPIRED claims.
+    // 5. Registration email claim.
     db.prepare(
       `UPDATE registration_draft_email_claims
        SET
@@ -117,7 +95,7 @@ export async function expireRegistrationDraftIfDue({
          AND EXISTS (${dueDraft})`
     ).bind(timestamp, normalizedUserId),
 
-    // 6. Mark the draft expired only after its artefacts are resolved.
+    // 6. Mark the draft expired last.
     db.prepare(
       `UPDATE user_registration_reviews
        SET
@@ -150,15 +128,6 @@ export async function expireRegistrationDraftIfDue({
   };
 }
 
-/**
- * Scheduled cleanup for expired registration drafts.
- *
- * Only drafts whose retention deadline has passed are selected.
- * Legacy drafts with NULL draft_expires_at are not automatically
- * expired by this process.
- *
- * National ID and WhatsApp identity details remain untouched.
- */
 export async function cleanupExpiredRegistrationDrafts({
   db,
   batchSize = DEFAULT_BATCH_SIZE,
@@ -188,7 +157,7 @@ export async function cleanupExpiredRegistrationDrafts({
   const candidateUsers = `(${candidates})`;
 
   const results = await db.batch([
-    // 1. Invalidate registration OTP requests.
+    // 1. Registration OTPs.
     db.prepare(
       `UPDATE auth_otp_requests
        SET invalidated_at = ?1
@@ -198,7 +167,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND user_id IN ${candidateUsers}`
     ).bind(timestamp, limit),
 
-    // 2. Invalidate recovery OTP requests.
+    // 2. Recovery OTPs.
     db.prepare(
       `UPDATE registration_recovery_otp_requests
        SET invalidated_at = ?1
@@ -207,7 +176,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND user_id IN ${candidateUsers}`
     ).bind(timestamp, limit),
 
-    // 3. Invalidate unused recovery grants.
+    // 3. Recovery grants.
     db.prepare(
       `UPDATE registration_recovery_grants
        SET invalidated_at = ?1
@@ -216,7 +185,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND user_id IN ${candidateUsers}`
     ).bind(timestamp, limit),
 
-    // 4. Expire temporary authentication email identities.
+    // 4. Pending email identities.
     db.prepare(
       `UPDATE user_auth_identities
        SET
@@ -228,7 +197,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND user_id IN ${candidateUsers}`
     ).bind(timestamp, limit),
 
-    // 5. Expire active registration email claims.
+    // 5. Registration email claims.
     db.prepare(
       `UPDATE registration_draft_email_claims
        SET
@@ -241,7 +210,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND user_id IN ${candidateUsers}`
     ).bind(timestamp, limit),
 
-    // 6. Mark registration drafts expired.
+    // 6. Expire the review rows last.
     db.prepare(
       `UPDATE user_registration_reviews
        SET
@@ -252,8 +221,7 @@ export async function cleanupExpiredRegistrationDrafts({
          AND draft_expired_at IS NULL`
     ).bind(timestamp, limit),
 
-    // 7. Remove expired idempotency records.
-    // These records have a separate 24-hour retention period.
+    // 7. Idempotency records have a separate 24-hour retention.
     db.prepare(
       `DELETE FROM registration_start_idempotency
        WHERE expires_at <= ?1`
