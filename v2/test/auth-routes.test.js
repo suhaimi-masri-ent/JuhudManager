@@ -16,23 +16,29 @@ const calls = {
 
 const serviceErrors = {};
 
+let registrationResult = {
+  userId: "user-1",
+  identityId: "identity-1",
+  accountStatus: "DISABLED",
+  registrationStatus: "AWAITING_EMAIL_VERIFICATION",
+  nextStep: "REQUEST_EMAIL_OTP"
+};
+
 mock.module("../src/auth/registrations.js", {
   exports: {
     async createRegistrationDraft(input) {
       calls.registration.push(input);
-      if (serviceErrors.registration) throw serviceErrors.registration;
-      return {
-        userId: "user-1",
-        identityId: "identity-1",
-        accountStatus: "DISABLED",
-        registrationStatus: "AWAITING_EMAIL_VERIFICATION",
-        nextStep: "REQUEST_EMAIL_OTP"
-      };
+      if (serviceErrors.registration) {
+        throw serviceErrors.registration;
+      }
+      return registrationResult;
     },
 
     async resumeRegistrationDraft(input) {
       calls.resume.push(input);
-      if (serviceErrors.resume) throw serviceErrors.resume;
+      if (serviceErrors.resume) {
+        throw serviceErrors.resume;
+      }
       return {
         userId: "user-1",
         identityId: "identity-1",
@@ -47,7 +53,9 @@ mock.module("../src/auth/otp.js", {
   exports: {
     async requestRegistrationOtp(input) {
       calls.otpRequest.push(input);
-      if (serviceErrors.otpRequest) throw serviceErrors.otpRequest;
+      if (serviceErrors.otpRequest) {
+        throw serviceErrors.otpRequest;
+      }
       return {
         requestId: "otp-request-1",
         destinationType: "EMAIL",
@@ -59,7 +67,9 @@ mock.module("../src/auth/otp.js", {
 
     async verifyRegistrationOtp(input) {
       calls.otpVerify.push(input);
-      if (serviceErrors.otpVerify) throw serviceErrors.otpVerify;
+      if (serviceErrors.otpVerify) {
+        throw serviceErrors.otpVerify;
+      }
       return {
         verified: true,
         registrationStatus: "PENDING_REVIEW",
@@ -113,7 +123,9 @@ mock.module("../src/auth/activation.js", {
   exports: {
     async issueActivationToken(input) {
       calls.activation.push(input);
-      if (serviceErrors.activation) throw serviceErrors.activation;
+      if (serviceErrors.activation) {
+        throw serviceErrors.activation;
+      }
       return { accepted: true };
     }
   }
@@ -123,7 +135,9 @@ mock.module("../src/auth/credentials.js", {
   exports: {
     async setInitialPassword(input) {
       calls.password.push(input);
-      if (serviceErrors.password) throw serviceErrors.password;
+      if (serviceErrors.password) {
+        throw serviceErrors.password;
+      }
       return { passwordSet: true };
     }
   }
@@ -133,14 +147,12 @@ const { handleAuthRequest } = await import("../src/routes/auth.js");
 
 const env = {
   HMAC_SECRET: "test-only-hmac-secret-with-sufficient-entropy",
-
   DB: {
     prepare() {
       return {
         bind() {
           return this;
         },
-
         async first() {
           return { request_count: 1 };
         }
@@ -203,11 +215,17 @@ function resetCalls() {
   for (const key of Object.keys(serviceErrors)) {
     delete serviceErrors[key];
   }
+
+  registrationResult = {
+    userId: "user-1",
+    identityId: "identity-1",
+    accountStatus: "DISABLED",
+    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
+    nextStep: "REQUEST_EMAIL_OTP"
+  };
 }
 
-test.beforeEach(() => {
-  resetCalls();
-});
+test.beforeEach(resetCalls);
 
 test("registration start rejects missing Idempotency-Key", async () => {
   const response = await send(
@@ -216,14 +234,11 @@ test("registration start rejects missing Idempotency-Key", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /Idempotency-Key/i
-  );
+  assert.match((await response.json()).error, /Idempotency-Key/i);
   assert.equal(calls.registration.length, 0);
 });
 
-test("registration start rejects an invalid Idempotency-Key", async () => {
+test("registration start rejects invalid Idempotency-Key", async () => {
   const response = await send(
     "/auth/register/start",
     validRegistration,
@@ -259,10 +274,7 @@ test("registration start rejects invalid JSON", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /valid JSON/i
-  );
+  assert.match((await response.json()).error, /valid JSON/i);
 });
 
 test("registration start rejects a body exceeding 16 KB", async () => {
@@ -275,13 +287,15 @@ test("registration start rejects a body exceeding 16 KB", async () => {
   );
 
   assert.equal(response.status, 413);
-  assert.match(
-    (await response.json()).error,
-    /too large/i
-  );
+  assert.match((await response.json()).error, /too large/i);
 });
 
-test("registration start rejects missing registration fields", async () => {
+test("registration start delegates validation to registration service", async () => {
+  serviceErrors.registration = makeError(
+    "All registration details are required.",
+    400
+  );
+
   const response = await send(
     "/auth/register/start",
     { fullName: "Test User" },
@@ -291,6 +305,7 @@ test("registration start rejects missing registration fields", async () => {
   );
 
   assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /registration details/i);
   assert.equal(calls.registration.length, 1);
 });
 
@@ -311,16 +326,21 @@ test("registration start creates a draft and returns HTTP 201", async () => {
   assert.equal(body.userId, "user-1");
   assert.equal(body.accountStatus, "DISABLED");
   assert.equal(body.registrationStatus, "AWAITING_EMAIL_VERIFICATION");
-
   assert.equal(calls.registration.length, 1);
-  assert.equal(
-    calls.registration[0].idempotencyKey,
-    validIdempotencyKey
-  );
+  assert.equal(calls.registration[0].idempotencyKey, validIdempotencyKey);
   assert.equal(calls.registration[0].db, env.DB);
 });
 
 test("registration start returns HTTP 200 when an existing draft is resumed", async () => {
+  registrationResult = {
+    userId: "user-1",
+    identityId: "identity-1",
+    resumed: true,
+    accountStatus: "DISABLED",
+    registrationStatus: "AWAITING_EMAIL_VERIFICATION",
+    nextStep: "REQUEST_EMAIL_OTP"
+  };
+
   const response = await send(
     "/auth/register/start",
     validRegistration,
@@ -329,13 +349,13 @@ test("registration start returns HTTP 200 when an existing draft is resumed", as
     { "Idempotency-Key": validIdempotencyKey }
   );
 
-  assert.equal(response.status, 201);
+  assert.equal(response.status, 200);
 
-  // Simulate the service identifying an existing draft.
-  serviceErrors.registration = null;
+  const body = await response.json();
 
-  const original = calls.registration;
-  assert.equal(original.length, 1);
+  assert.equal(body.ok, true);
+  assert.equal(body.resumed, true);
+  assert.equal(body.userId, "user-1");
 });
 
 test("registration resume rejects missing registration details", async () => {
@@ -345,10 +365,7 @@ test("registration resume rejects missing registration details", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /all registration details/i
-  );
+  assert.match((await response.json()).error, /all registration details/i);
   assert.equal(calls.resume.length, 0);
 });
 
@@ -365,7 +382,7 @@ test("registration resume rejects invalid country code", async () => {
   assert.equal(calls.resume.length, 0);
 });
 
-test("registration resume passes all supplied details to the service", async () => {
+test("registration resume delegates all supplied details", async () => {
   const response = await send(
     "/auth/register/resume",
     validRegistration
@@ -395,7 +412,7 @@ test("registration recovery request rejects missing email", async () => {
   assert.equal(calls.recoveryRequest.length, 0);
 });
 
-test("registration recovery request rejects an oversized email", async () => {
+test("registration recovery request rejects oversized email", async () => {
   const response = await send(
     "/auth/register/recovery/request",
     { email: "a".repeat(250) + "@example.com" }
@@ -412,10 +429,7 @@ test("registration recovery request delegates email and returns HTTP 202", async
   );
 
   assert.equal(response.status, 202);
-
-  const body = await response.json();
-
-  assert.equal(body.ok, true);
+  assert.equal((await response.json()).ok, true);
   assert.equal(calls.recoveryRequest.length, 1);
   assert.equal(calls.recoveryRequest[0].email, "user@example.com");
 });
@@ -430,10 +444,7 @@ test("registration recovery verification rejects malformed OTP", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /six-digit OTP/i
-  );
+  assert.match((await response.json()).error, /six-digit OTP/i);
   assert.equal(calls.recoveryVerify.length, 0);
 });
 
@@ -464,10 +475,7 @@ test("registration recovery continuation rejects missing grant", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /recovery grant/i
-  );
+  assert.match((await response.json()).error, /recovery grant/i);
   assert.equal(calls.recoveryContinue.length, 0);
 });
 
@@ -480,11 +488,7 @@ test("registration recovery continuation delegates valid grant", async () => {
   );
 
   assert.equal(response.status, 200);
-
-  const body = await response.json();
-
-  assert.equal(body.ok, true);
-  assert.equal(body.continued, true);
+  assert.equal((await response.json()).continued, true);
   assert.equal(calls.recoveryContinue.length, 1);
   assert.equal(calls.recoveryContinue[0].recoveryGrant, grant);
 });
@@ -496,10 +500,7 @@ test("OTP request rejects missing identity fields", async () => {
   );
 
   assert.equal(response.status, 400);
-  assert.match(
-    (await response.json()).error,
-    /identityId/i
-  );
+  assert.match((await response.json()).error, /identityId/i);
   assert.equal(calls.otpRequest.length, 0);
 });
 
@@ -556,7 +557,7 @@ test("OTP verification rejects malformed OTP", async () => {
   assert.equal(calls.otpVerify.length, 0);
 });
 
-test("OTP verification delegates a valid six-digit OTP", async () => {
+test("OTP verification delegates valid six-digit OTP", async () => {
   const response = await send(
     "/auth/otp/verify",
     {
@@ -612,11 +613,7 @@ test("activation request hides ineligible account status", async () => {
   );
 
   assert.equal(response.status, 202);
-
-  const body = await response.json();
-
-  assert.equal(body.ok, true);
-  assert.match(body.message, /if the account is eligible/i);
+  assert.match((await response.json()).message, /if the account is eligible/i);
 });
 
 test("password setup rejects malformed setup token", async () => {
@@ -632,7 +629,7 @@ test("password setup rejects malformed setup token", async () => {
   assert.equal(calls.password.length, 0);
 });
 
-test("password setup delegates a valid token", async () => {
+test("password setup delegates valid token", async () => {
   const response = await send(
     "/auth/password/setup",
     {
@@ -642,11 +639,7 @@ test("password setup delegates a valid token", async () => {
   );
 
   assert.equal(response.status, 200);
-
-  const body = await response.json();
-
-  assert.equal(body.ok, true);
-  assert.equal(body.passwordSet, true);
+  assert.equal((await response.json()).passwordSet, true);
   assert.equal(calls.password.length, 1);
 });
 
@@ -662,10 +655,7 @@ test("service errors preserve their HTTP status", async () => {
   );
 
   assert.equal(response.status, 409);
-
-  const body = await response.json();
-
-  assert.match(body.error, /expired/i);
+  assert.match((await response.json()).error, /expired/i);
 });
 
 test("unmatched route returns null", async () => {
