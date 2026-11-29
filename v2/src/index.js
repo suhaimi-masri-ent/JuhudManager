@@ -21,6 +21,9 @@ import { handleSuperAdminAuditTrailRequest } from "./routes/super-admin-audit-tr
 
 import { cleanupExpiredRateLimits } from "./lib/rate-limit.js";
 
+import { cleanupExpiredRegistrationDrafts } from "./auth/registration-lifecycle.js";
+
+
 const ALLOWED_METHODS = "GET, POST, PATCH, OPTIONS";
 
 const ALLOWED_HEADERS =
@@ -257,27 +260,46 @@ export default {
     return withCors(response, env, origin);
   },
 
+
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
-      cleanupExpiredRateLimits({
-        db: env.DB,
-        batchSize: 500
-      })
-        .then(result => {
-          console.log(
-            "Rate limit cleanup completed:",
-            result.deleted
-          );
+      Promise.all([
+        cleanupExpiredRateLimits({
+          db: env.DB,
+          batchSize: 500
         })
-        .catch(error => {
-          console.error(
-            "Rate limit cleanup failed:",
-            error
-          );
+          .then(result => {
+            console.log(
+              "Rate limit cleanup completed:",
+              result.deleted
+            );
+          })
+          .catch(error => {
+            console.error(
+              "Rate limit cleanup failed:",
+              error
+            );
+          }),
+
+        cleanupExpiredRegistrationDrafts({
+          db: env.DB,
+          batchSize: 500
         })
+          .then(result => {
+            console.log(
+              "Registration draft cleanup completed:",
+              result.expiredDrafts
+            );
+          })
+          .catch(error => {
+            console.error(
+              "Registration draft cleanup failed:",
+              error
+            );
+          })
+      ])
     );
-  }
-};
+  },
 
 async function handleDeliveryTest(request, env) {
   if (env.DELIVERY_TEST_ENABLED !== "true") {
