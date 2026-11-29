@@ -1,9 +1,12 @@
 
 import {
+  plusSeconds
+} from "../otp-common.js";
+
+import {
   decryptValue,
   hashValue,
   httpError,
-  plusSeconds,
   requireOtpSecrets,
   EMAIL_RESERVATION_SECONDS,
   maskEmail,
