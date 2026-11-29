@@ -36,25 +36,150 @@ The Master Decision Register is the central decision reference. Where this docum
 
 Requirements marked pending, provisional or ON HOLD must not be treated as approved implementation specifications.
 
+
 # 2. Authentication and Account Management
 
 ## 2.1 User Registration
 
-The system supports email-based registration and OTP verification.
+The system must support two registration methods.
+
+### Method A — Email-Based Registration
+
+A person with an email address may self-register using their email address.
 
 Requirements:
+
+- Email address is the initial registration identity.
+- National ID and WhatsApp number are optional during initial registration.
+- National ID and WhatsApp may be submitted later through their respective identity verification workflows.
+- Email ownership must be verified through OTP.
+- Successful email verification does not automatically grant FULL access.
+- An eligible account awaiting the required Admin identity verification or approval may receive LIMITED access.
+
+### Method B — National ID-Based Registration
+
+A person without an email address and WhatsApp number may self-register using:
+
+- National ID.
+- Password.
+
+Requirements:
+
+- Email and WhatsApp must not be mandatory for this method.
+- The National ID claim must be recorded with its verification status.
+- Admin must verify the person's identity and approve the account before FULL access is granted.
+- An eligible account awaiting Admin verification or approval may receive LIMITED access.
+- The system must not treat possession of a submitted National ID value as proof of identity ownership.
+
+### Common Registration Requirements
+
+Both methods must:
+
+- Prevent accidental duplicate account creation.
+- Detect an existing incomplete registration before creating another registration.
+- Allow the user to resume an eligible incomplete registration.
+- Display the registration progress and the next required action.
+- Mask sensitive identity information in user-facing progress messages.
+- Avoid disclosing whether another person's identity is registered.
+- Handle repeated submissions and network retries safely and idempotently.
+- Preserve registration and identity history.
+- Apply appropriate rate limits to registration, resume, OTP and recovery operations.
+
+The following OTP policy applies to email verification:
 
 - Six-digit OTP.
 - Five-minute validity.
 - Maximum five verification attempts.
 - Sixty-second resend cooldown.
-- Fifteen-minute identity reservation.
-- Minimum password length of twelve characters.
-- Verified email identity required for normal email-based account activation.
 
-Registration status must remain separate from account status and access level.
+The existing fifteen-minute identity reservation period must be distinguished from the registration draft lifetime. They are separate controls and must not be treated as interchangeable.
 
-## 2.2 Login and Sessions
+Minimum password length is twelve characters.
+
+Registration status, account status, access level and role must remain separate attributes.
+
+## 2.2 Duplicate Identity and Registration Conflicts
+
+The system must detect conflicts involving National ID, email and WhatsApp identity claims.
+
+A duplicate identity conflict must not be resolved automatically by assuming that the earliest registration is the rightful owner.
+
+Requirements:
+
+- Flag the conflicting claim for authorized Admin investigation.
+- Require evidence-based verification before deciding ownership.
+- Preserve the original identity claims and their history.
+- Record the investigating Admin, decision, reason and timestamp.
+- Do not disclose another claimant's personal information or registration details.
+- Do not automatically transfer an identity claim from one account to another.
+- Do not automatically release a disputed identity claim merely because a registration draft expires.
+
+The system must distinguish an identity conflict from an ordinary duplicate submission by the same user.
+
+## 2.3 Registration Resume, Expiry and Cleanup
+
+The system must support safe continuation of an incomplete registration.
+
+Before creating a new registration, the system must check whether the authenticated or otherwise verified claimant already has an eligible incomplete registration.
+
+The user-facing progress information should identify:
+
+- Whether an incomplete registration exists.
+- Which registration stages have been completed.
+- Which information remains outstanding.
+- The next permitted action.
+- The applicable expiry information, where appropriate.
+
+Sensitive values must be masked.
+
+### Expiry
+
+Registration draft expiry and identity reservation expiry are separate lifecycle events.
+
+The system must:
+
+- Apply the configured registration draft expiry policy.
+- Preserve the original expiry applicable to an existing draft when configuration changes.
+- Prevent an expired draft from being resumed as an active draft.
+- Make expiry processing safe to repeat.
+- Preserve required audit history.
+- Record the relevant expiry and cleanup events.
+
+### Identity Release
+
+Expiry must not automatically release National ID or WhatsApp claims.
+
+National ID and WhatsApp identity claims must remain protected until released through an authorized workflow.
+
+Any authorized release must record:
+
+- Identity claim and associated account.
+- Previous verification or reservation status.
+- Actor performing the release.
+- Date and time.
+- Reason and supporting basis.
+- Related approval or investigation, where applicable.
+
+Email reservation expiry must follow its own approved lifecycle rules. It must not be used as a reason to release unrelated National ID or WhatsApp claims.
+
+### Cleanup and Retention
+
+Cleanup must distinguish:
+
+- Expired registration drafts.
+- Expired OTP requests.
+- Expired email reservations.
+- National ID and WhatsApp identity claims.
+- Idempotency records.
+- Audit and security history.
+
+The system must not perform bulk deletion of production registration or identity records as part of initial investigation or routine expiry processing.
+
+Permanent removal of user records is a separate, restricted process. It must not be treated as ordinary registration cancellation or expiry cleanup.
+
+The detailed retention periods and permanent-removal requirements must follow the approved lifecycle and data-retention specifications. Any unresolved retention period remains pending and must not be invented by implementation.
+
+## 2.4 Login and Sessions
 
 Session requirements:
 
@@ -62,8 +187,14 @@ Session requirements:
 - Maximum session lifetime: 12 hours.
 - Sessions must be invalidated when account disablement requires termination.
 - Revoked sessions and tokens must not be reusable.
+- Session and token operations must be enforced by the backend.
+- Users must not gain session-management permissions merely because a frontend control is visible.
 
-## 2.3 Password Reset
+Authentication success does not by itself establish authorization to access operational modules.
+
+Every authenticated request must evaluate the current account status, access level, role and applicable scope.
+
+## 2.5 Password Reset
 
 **Required feature — NOT YET IMPLEMENTED.**
 
@@ -95,17 +226,26 @@ If the user cannot access the registered and verified email, the user must use a
 
 Admin-assisted recovery is a separate controlled process. It must not be represented as ordinary Password Reset or used to bypass identity verification.
 
-## 2.4 Email Change
+Password Reset is required for V2 but is outside the implementation scope of Issue #11.
+
+## 2.6 Email Change
 
 Email change requires verification of the new email address through OTP.
 
-The system must preserve identity history and prevent unauthorized identity replacement.
+Email change must:
+
+- Follow a separate identity-change workflow.
+- Verify ownership of the new email address.
+- Preserve previous identity history.
+- Prevent unauthorized identity replacement.
+- Record the actor, verification result and relevant timestamps.
+- Avoid automatically reactivating an account.
 
 Email change eligibility may include ACTIVE, LIMITED and DISABLED account states, subject to the approved identity verification requirements.
 
-Email change must not automatically reactivate an account.
+Email change must not be treated as ordinary profile editing. The LIMITED profile-editing restriction does not remove the requirement for a separate authorized email-change workflow.
 
-## 2.5 Account Status and Access Level
+## 2.7 Account Status and Access Level
 
 Account statuses:
 
@@ -121,9 +261,63 @@ Access levels:
 
 These are separate attributes.
 
+The system must not infer account status from registration status, access level or role.
+
 A LIMITED access level must never override a DISABLED or SUSPENDED account.
 
-## 2.6 Disablement and Reactivation
+A DISABLED or SUSPENDED account must not receive operational access even if its stored access level is LIMITED or FULL.
+
+The UAC Matrix defines the detailed authorization baseline.
+
+## 2.8 LIMITED Access
+
+LIMITED is a restricted access level for an eligible authenticated user whose registration or identity verification process is not yet complete.
+
+LIMITED access is strictly restricted to the user's own basic profile.
+
+Permitted actions:
+
+- View the user's own basic profile.
+- Update permitted basic profile fields.
+
+The permitted basic profile fields are:
+
+- Full Name.
+- Date of Birth.
+- Residential Address.
+- Profile Photo.
+
+The following are not permitted through ordinary LIMITED profile access:
+
+- National ID or Passport editing.
+- Ordinary email editing.
+- Ordinary phone or WhatsApp editing.
+- Password change.
+- Password Reset through an unverified email.
+- Session or token management.
+- Access to operational modules.
+- Access to other users' profiles or records.
+- Administrative functions.
+- Registration-management actions belonging to an Admin.
+- Takaza, Jemaah, Syukbah, KAWAIF or TAFAKUT operations.
+
+Email and WhatsApp changes must use their separate verification workflows. National ID corrections must use an authorized identity verification process.
+
+All permitted profile operations must be enforced by the backend.
+
+The backend must:
+
+- Authenticate the requesting user.
+- Confirm that the target profile belongs to that user.
+- Enforce a field-level allowlist.
+- Reject changes to protected identity, role, access-level and account-status fields.
+- Record relevant profile changes in history or audit records.
+
+Hiding menus or controls in the frontend is not sufficient authorization enforcement.
+
+LIMITED access must not be granted to DISABLED or SUSPENDED accounts.
+
+## 2.9 Disablement and Reactivation
 
 When an authorized Admin disables an account:
 
@@ -140,7 +334,7 @@ Reactivation requires a new password. The previous password cannot be reused. Ol
 
 Password Reset and account reactivation are independent processes.
 
-## 2.7 Account Appeal
+## 2.10 Account Appeal
 
 - One appeal per disable action.
 - Reviewer must have higher or wider authority.
@@ -150,15 +344,22 @@ Password Reset and account reactivation are independent processes.
 - Rejection leaves the account DISABLED.
 - Appeal and review decisions must be recorded in audit history.
 
-## 2.8 Authentication Scope Limitations
+## 2.11 Authentication Scope Limitations
 
-The following are required or proposed features that must not be claimed as implemented without evidence:
+The following are required or proposed features that must not be claimed as implemented without code and test evidence:
 
 - Password Reset.
+- Admin-assisted account recovery.
 - WhatsApp OTP.
 - Two-factor authentication.
 - Passport-based login.
-- Admin-assisted account recovery workflow.
+- Complete identity-conflict investigation workflow.
+- Complete Admin identity-verification and approval workflow.
+- Complete registration cancellation and permanent-removal workflows.
+
+The requirements in this section describe the intended V2 behavior. They do not establish that the corresponding implementation is complete.
+
+Issue #11 specifically addresses registration lifecycle safeguards, duplicate and abandoned registration handling, resume behavior, idempotency, expiry, retention, privacy and safe cleanup. It does not by itself complete every authentication and account-management feature described in this section.
 
 # 3. Ahbab Profile Management
 
