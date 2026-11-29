@@ -604,6 +604,7 @@ Perubahan tidak mewujudkan `user_id` baharu.
 
 Perubahan mesti mengekalkan sejarah identiti dan audit.
 
+
 ## 9. Session Management
 
 **Status: AGREED — CURRENT BASELINE**
@@ -615,17 +616,22 @@ Perubahan mesti mengekalkan sejarah identiti dan audit.
 | Logout | Revoke current session |
 | Logout all | Revoke other active sessions |
 | Account DISABLED | Revoke all sessions and related tokens |
+| Account SUSPENDED | Apply required session and token restrictions |
 | Successful Password Reset | Revoke all sessions and related tokens |
 
-Pengguna boleh melihat sesi sendiri dan menamatkan sesi yang tidak dikenali melalui fungsi yang disediakan.
+Session management is subject to account status, access level and authorization policy.
 
-Session token perlu dilindungi dan tidak boleh disimpan atau dipaparkan dalam bentuk yang membolehkan penyalahgunaan.
+Requirements:
 
-Perubahan kata laluan, Password Reset, DISABLE dan tindakan keselamatan lain mesti membatalkan sesi yang berkaitan mengikut polisi.
-
-Pembatalan sesi tidak mengubah status akaun.
-
-Pengaktifan semula akaun memerlukan proses berasingan.
+- A user may view and terminate their own sessions only when the applicable access level and authorization policy permit it.
+- LIMITED users must not access session listing, session revocation or token management functions.
+- Users must not view or terminate another user's sessions.
+- Session tokens must be protected and must not be stored or displayed in a form that enables misuse.
+- Password changes, Password Reset, account disablement and other security actions must revoke the applicable sessions and tokens.
+- Backend authorization is mandatory. Hiding session controls in the frontend is insufficient.
+- Session revocation does not change account status.
+- Account reactivation requires a separate authorized process.
+- Revoked sessions and tokens must not be reusable.
 
 ## 10. Account Recovery
 
