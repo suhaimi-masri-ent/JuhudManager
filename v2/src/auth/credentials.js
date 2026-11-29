@@ -1,3 +1,4 @@
+
 import {
   hashPassword,
   validatePassword
@@ -370,8 +371,6 @@ async function completeSuperAdminBootstrap({
   };
 }
 
-
-
 async function completeAdminAssistedRecovery({
   db,
   env,
@@ -389,6 +388,9 @@ async function completeAdminAssistedRecovery({
   const eventId = crypto.randomUUID();
   const now = new Date().toISOString();
 
+  // The final transaction repeats all important eligibility
+  // conditions. The draft or email reservation cannot expire
+  // between token validation and password creation.
   const eligible = `
     EXISTS (
       SELECT 1
@@ -401,6 +403,11 @@ async function completeAdminAssistedRecovery({
         AND r.admin_assisted_recovery_at IS NOT NULL
         AND r.admin_assisted_recovery_by IS NOT NULL
         AND r.admin_assisted_recovery_method IS NOT NULL
+        AND r.draft_expired_at IS NULL
+        AND (
+          r.draft_expires_at IS NULL
+          OR r.draft_expires_at > ?1
+        )
     )
     AND EXISTS (
       SELECT 1
@@ -410,6 +417,7 @@ async function completeAdminAssistedRecovery({
         AND i.identity_scope = 'GLOBAL'
         AND i.verification_status = 'PENDING'
         AND i.verified_at IS NULL
+        AND i.expires_at > ?1
     )
     AND (
       SELECT COUNT(*)
@@ -621,7 +629,7 @@ export async function setInitialPassword({
     });
   }
 
-    let recoverySetup = null;
+  let recoverySetup = null;
 
   try {
     recoverySetup = await findValidAdminAssistedRecoveryToken({
