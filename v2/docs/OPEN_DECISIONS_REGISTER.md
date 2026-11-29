@@ -2,8 +2,8 @@
 # JuhudManager V2 — Open Decisions Register
 
 **Document ID:** JMV2-ODR-001  
-**Version:** 2.1  
-**Date:** 28 November 2026  
+**Version:** 2.2  
+**Date:** 29 November 2026  
 **Status:** Open Decisions — Pending Resolution
 
 ---
