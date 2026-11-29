@@ -1,6 +1,5 @@
 
 import {
-  encryptValue,
   hashValue
 } from "../crypto.js";
 
@@ -15,8 +14,6 @@ import {
   getRetentionDays,
   httpError,
   isUniqueConstraintError,
-  normalizeNationalId,
-  normalizeRegistrationName,
   prepareDurableIdentity,
   requireRegistrationSecrets
 } from "./shared/shared.js";
@@ -27,8 +24,21 @@ import {
 } from "./idempotency.js";
 
 import {
-  IDEMPOTENCY_HOURS
+  IDEMPOTENCY_HOURS,
+  RESERVATION_MINUTES
 } from "./shared/shared.js";
+
+function normalizeFullName(value) {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.trim().length > 150
+  ) {
+    throw httpError("A valid full name is required.", 400);
+  }
+
+  return value.trim().toUpperCase();
+}
 
 function normalizeCountryCode(value, fieldName) {
   if (
@@ -44,7 +54,24 @@ function normalizeCountryCode(value, fieldName) {
   return value.trim().toUpperCase();
 }
 
-async function requireActiveRegistrationCountry(db, countryId) {
+function validateIdempotencyKey(value) {
+  if (
+    typeof value !== "string" ||
+    value.length < 16 ||
+    value.length > 200 ||
+    !/^[A-Za-z0-9._:-]+$/.test(value)
+  ) {
+    throw httpError(
+      "A valid Idempotency-Key is required.",
+      400
+    );
+  }
+}
+
+async function requireActiveRegistrationCountry(
+  db,
+  countryId
+) {
   const country = await db.prepare(
     `SELECT country_id
      FROM countries
@@ -63,50 +90,84 @@ async function requireActiveRegistrationCountry(db, countryId) {
   return country.country_id;
 }
 
-async function createMethodBFingerprint({
+async function createRequestFingerprint(
   env,
-  fullName,
-  issuerCountryCode,
-  registrationCountryId,
-  nationalIdHash,
-  password
-}) {
+  {
+    normalizedName,
+    issuerCountry,
+    nationalIdHash,
+    registrationCountryId,
+    password
+  }
+) {
   const passwordFingerprint = await hashValue(
     env.HMAC_SECRET,
     `METHOD_B_PASSWORD:v1:${password}`
   );
 
+  const canonical = JSON.stringify([
+    normalizedName,
+    issuerCountry,
+    nationalIdHash,
+    registrationCountryId,
+    passwordFingerprint
+  ]);
+
   return hashValue(
     env.HMAC_SECRET,
-    [
-      "REGISTRATION_METHOD_B:v1",
-      fullName,
-      issuerCountryCode,
-      registrationCountryId,
-      nationalIdHash,
-      passwordFingerprint
-    ].join("|")
+    `METHOD_B_REGISTRATION_START:v1:${canonical}`
   );
+}
+
+function methodBDraftResponse({
+  userId,
+  nationalIdIdentityId,
+  nationalIdDetailId,
+  registrationCountryId,
+  expiresAt,
+  resumed = false
+}) {
+  return {
+    userId,
+    accountStatus: "DISABLED",
+    registrationMethod: "METHOD_B",
+    registrationCountryId,
+    registrationStatus: "AWAITING_ADMIN_VERIFICATION",
+    reservationMinutes: RESERVATION_MINUTES,
+    identities: {
+      nationalId: {
+        identityId: nationalIdIdentityId,
+        detailId: nationalIdDetailId,
+        status: "PENDING",
+        expiresAt
+      }
+    },
+    nextStep: "WAIT_FOR_ADMIN_NATIONAL_ID_VERIFICATION",
+    ...(resumed ? { resumed: true } : {})
+  };
 }
 
 async function getMethodBDraftByUserId(db, userId) {
   return db.prepare(
     `SELECT
        u.user_id,
-       r.registration_status,
-       r.registration_method,
        r.registration_country_id,
+       r.registration_status,
        r.draft_expires_at,
        r.draft_expired_at,
        i.identity_id,
-       i.verification_status,
-       i.expires_at AS identity_expires_at
+       i.expires_at,
+       d.detail_id
      FROM users u
      INNER JOIN user_registration_reviews r
        ON r.user_id = u.user_id
      INNER JOIN user_auth_identities i
        ON i.user_id = u.user_id
       AND i.identity_type = 'NATIONAL_ID'
+     INNER JOIN user_registration_identity_details d
+       ON d.user_id = u.user_id
+      AND d.identity_type = 'NATIONAL_ID'
+      AND d.identity_status = 'UNVERIFIED'
      WHERE u.user_id = ?1
        AND u.account_status = 'DISABLED'
        AND u.email IS NULL
@@ -117,38 +178,16 @@ async function getMethodBDraftByUserId(db, userId) {
          r.draft_expires_at IS NULL
          OR r.draft_expires_at > ?2
        )
+       AND i.verification_status IN ('PENDING', 'EXPIRED')
+       AND i.verified_at IS NULL
+       AND i.expires_at IS NOT NULL
+       AND d.identity_scope = i.identity_scope
+       AND d.identity_hash = i.identity_hash
      LIMIT 1`
   ).bind(
     userId,
     new Date().toISOString()
   ).first();
-}
-
-function methodBDraftResponse({
-  userId,
-  identityId,
-  identityStatus = "PENDING",
-  identityExpiresAt,
-  registrationCountryId,
-  resumed = false
-}) {
-  return {
-    userId,
-    registrationMethod: "METHOD_B",
-    registrationCountryId,
-    accountStatus: "DISABLED",
-    registrationStatus: "AWAITING_ADMIN_VERIFICATION",
-    identities: {
-      nationalId: {
-        identityId,
-        status: identityStatus,
-        expiresAt: identityExpiresAt ?? null,
-        verificationMethod: "ADMIN_MANUAL"
-      }
-    },
-    nextStep: "WAIT_FOR_ADMIN_ID_VERIFICATION",
-    ...(resumed ? { resumed: true } : {})
-  };
 }
 
 async function findIdempotentMethodBDraft({
@@ -181,17 +220,17 @@ async function findIdempotentMethodBDraft({
 
   if (!draft) {
     throw httpError(
-      "The original Method B registration can no longer be resumed.",
+      "The original registration can no longer be resumed.",
       409
     );
   }
 
   return methodBDraftResponse({
     userId: draft.user_id,
-    identityId: draft.identity_id,
-    identityStatus: draft.verification_status,
-    identityExpiresAt: draft.identity_expires_at,
+    nationalIdIdentityId: draft.identity_id,
+    nationalIdDetailId: draft.detail_id,
     registrationCountryId: draft.registration_country_id,
+    expiresAt: draft.expires_at,
     resumed: true
   });
 }
@@ -200,9 +239,9 @@ export async function createMethodBRegistrationDraft({
   db,
   env,
   fullName,
-  nationalIdCountryCode,
-  registrationCountryId,
+  countryCode,
   nationalId,
+  registrationCountryId,
   password,
   idempotencyKey
 }) {
@@ -212,49 +251,54 @@ export async function createMethodBRegistrationDraft({
 
   requireRegistrationSecrets(env);
 
-  const normalizedName = normalizeRegistrationName(fullName);
-  const issuerCountryCode = normalizeCountryCode(
-    nationalIdCountryCode,
-    "National ID issuing country code"
-  );
-  const requestedRegistrationCountry = normalizeCountryCode(
-    registrationCountryId,
-    "registration country"
-  );
-  const normalizedNationalId = normalizeNationalId(nationalId);
-
+  validateIdempotencyKey(idempotencyKey);
   validatePassword(password);
 
+  const normalizedName = normalizeFullName(fullName);
+  const issuerCountry = normalizeCountryCode(
+    countryCode,
+    "National ID issuing country code"
+  );
+
+  const normalizedRegistrationCountry =
+    normalizeCountryCode(
+      registrationCountryId,
+      "registration country code"
+    );
+
+  const normalizedNationalId = String(
+    nationalId ?? ""
+  ).trim().toUpperCase();
+
   if (
-    typeof idempotencyKey !== "string" ||
-    idempotencyKey.length < 16 ||
-    idempotencyKey.length > 200 ||
-    !/^[A-Za-z0-9._:-]+$/.test(idempotencyKey)
+    !normalizedNationalId ||
+    normalizedNationalId.length > 100
   ) {
     throw httpError(
-      "A valid Idempotency-Key is required.",
+      "A valid National ID is required.",
       400
     );
   }
 
-  const registrationCountry = await requireActiveRegistrationCountry(
-    db,
-    requestedRegistrationCountry
-  );
+  const activeRegistrationCountry =
+    await requireActiveRegistrationCountry(
+      db,
+      normalizedRegistrationCountry
+    );
 
   const nationalIdHash = await hashValue(
     env.HMAC_SECRET,
-    `NATIONAL_ID:${issuerCountryCode}:${normalizedNationalId}`
+    `NATIONAL_ID:${issuerCountry}:${normalizedNationalId}`
   );
 
-  const fingerprintHash = await createMethodBFingerprint({
-    env,
-    fullName: normalizedName,
-    issuerCountryCode,
-    registrationCountryId: registrationCountry,
-    nationalIdHash,
-    password
-  });
+  const fingerprintHash =
+    await createRequestFingerprint(env, {
+      normalizedName,
+      issuerCountry,
+      nationalIdHash,
+      registrationCountryId: activeRegistrationCountry,
+      password
+    });
 
   const keyHash = await hashValue(
     env.HMAC_SECRET,
@@ -280,52 +324,33 @@ export async function createMethodBRegistrationDraft({
     return previousDraft;
   }
 
-  const existingIdentity = await db.prepare(
-    `SELECT user_id
-     FROM user_registration_identity_details
-     WHERE identity_type = 'NATIONAL_ID'
-       AND identity_scope = ?1
-       AND identity_hash = ?2
-       AND identity_status IN ('UNVERIFIED', 'VERIFIED')
-     LIMIT 1`
-  ).bind(
-    issuerCountryCode,
-    nationalIdHash
-  ).first();
-
-  if (existingIdentity) {
-    throw httpError(
-      "This National ID is already registered or reserved.",
-      409
-    );
-  }
-
   const retentionDays = await getRetentionDays(db);
   const draftExpiresAt = addDays(now, retentionDays);
+
   const identityExpiresAt = addSeconds(
     now,
-    retentionDays * 86400
+    RESERVATION_MINUTES * 60
   );
 
   const userId = crypto.randomUUID();
   const identityId = crypto.randomUUID();
   const credentialId = crypto.randomUUID();
-  const detailId = crypto.randomUUID();
-  const idempotencyId = crypto.randomUUID();
-  const idempotencyExpiresAt = addSeconds(
-    now,
-    IDEMPOTENCY_HOURS * 3600
-  );
 
   const durableIdentity = await prepareDurableIdentity({
     env,
     userId,
     identityType: "NATIONAL_ID",
     identityValue: normalizedNationalId,
-    countryCode: issuerCountryCode
+    countryCode: issuerCountry
   });
 
   const passwordHash = await hashPassword(password);
+
+  const idempotencyId = crypto.randomUUID();
+  const idempotencyExpiresAt = addSeconds(
+    now,
+    IDEMPOTENCY_HOURS * 3600
+  );
 
   const statements = [
     db.prepare(
@@ -354,18 +379,10 @@ export async function createMethodBRegistrationDraft({
          identity_status
        )
        VALUES (
-         ?1,
-         ?2,
-         'NATIONAL_ID',
-         ?3,
-         ?4,
-         ?5,
-         1,
-         ?6,
-         'UNVERIFIED'
+         ?1, ?2, 'NATIONAL_ID', ?3, ?4, ?5, 1, ?6, 'UNVERIFIED'
        )`
     ).bind(
-      detailId,
+      durableIdentity.detailId,
       userId,
       durableIdentity.countryCode,
       durableIdentity.identityScope,
@@ -389,29 +406,16 @@ export async function createMethodBRegistrationDraft({
          updated_at
        )
        VALUES (
-         ?1,
-         ?2,
-         'NATIONAL_ID',
-         ?3,
-         ?4,
-         ?5,
-         1,
-         ?6,
-         'PENDING',
-         ?7,
-         ?8,
-         ?8
+         ?1, ?2, 'NATIONAL_ID', ?3, ?4, ?5, 1, ?6,
+         'PENDING', ?7, ?8, ?8
        )`
     ).bind(
       identityId,
       userId,
-      issuerCountryCode,
-      issuerCountryCode,
-      nationalIdHash,
-      await encryptValue(
-        env.ENCRYPTION_KEY,
-        normalizedNationalId
-      ),
+      durableIdentity.countryCode,
+      durableIdentity.identityScope,
+      durableIdentity.identityHash,
+      durableIdentity.encryptedValue,
       identityExpiresAt,
       nowIso
     ),
@@ -423,16 +427,11 @@ export async function createMethodBRegistrationDraft({
          credential_type,
          password_hash,
          created_at,
-         updated_at
+         updated_at,
+         changed_at,
+         revoked_at
        )
-       VALUES (
-         ?1,
-         ?2,
-         'PASSWORD',
-         ?3,
-         ?4,
-         ?4
-       )`
+       VALUES (?1, ?2, 'PASSWORD', ?3, ?4, ?4, ?4, NULL)`
     ).bind(
       credentialId,
       userId,
@@ -443,23 +442,18 @@ export async function createMethodBRegistrationDraft({
     db.prepare(
       `INSERT INTO user_registration_reviews (
          user_id,
-         registration_status,
          registration_method,
          registration_country_id,
+         registration_status,
          draft_expires_at,
          retention_started_at
        )
        VALUES (
-         ?1,
-         'AWAITING_ADMIN_VERIFICATION',
-         'METHOD_B',
-         ?2,
-         ?3,
-         ?4
+         ?1, 'METHOD_B', ?2, 'AWAITING_ADMIN_VERIFICATION', ?3, ?4
        )`
     ).bind(
       userId,
-      registrationCountry,
+      activeRegistrationCountry,
       draftExpiresAt,
       nowIso
     ),
@@ -499,14 +493,15 @@ export async function createMethodBRegistrationDraft({
     }
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      const idempotentRetry = await findIdempotentMethodBDraft({
-        db,
-        keyHash,
-        fingerprintHash
-      });
+      const concurrentDraft =
+        await findIdempotentMethodBDraft({
+          db,
+          keyHash,
+          fingerprintHash
+        });
 
-      if (idempotentRetry) {
-        return idempotentRetry;
+      if (concurrentDraft) {
+        return concurrentDraft;
       }
 
       throw httpError(
@@ -520,9 +515,9 @@ export async function createMethodBRegistrationDraft({
 
   return methodBDraftResponse({
     userId,
-    identityId,
-    identityStatus: "PENDING",
-    identityExpiresAt,
-    registrationCountryId: registrationCountry
+    nationalIdIdentityId: identityId,
+    nationalIdDetailId: durableIdentity.detailId,
+    registrationCountryId: activeRegistrationCountry,
+    expiresAt: identityExpiresAt
   });
 }
