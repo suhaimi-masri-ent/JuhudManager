@@ -250,6 +250,19 @@ export async function handleAuthRequest(request, env, url) {
 
     if (limited) return limited;
 
+    const idempotencyKey = request.headers.get("Idempotency-Key");
+
+    if (
+      !idempotencyKey ||
+      idempotencyKey.length < 16 ||
+      idempotencyKey.length > 200 ||
+      !/^[A-Za-z0-9._:-]+$/.test(idempotencyKey)
+    ) {
+      return json({
+        error: "A valid Idempotency-Key header is required."
+      }, 400);
+    }
+
     let body;
 
     try {
@@ -272,10 +285,14 @@ export async function handleAuthRequest(request, env, url) {
         countryCode: body.countryCode,
         nationalId: body.nationalId,
         email: body.email,
-        whatsapp: body.whatsapp
+        whatsapp: body.whatsapp,
+        idempotencyKey
       });
 
-      return json({ ok: true, ...result }, 201);
+      return json({
+        ok: true,
+        ...result
+      }, result.resumed ? 200 : 201);
     } catch (error) {
       return errorResponse(error, "REGISTER_CREATE_DRAFT");
     }
@@ -331,8 +348,6 @@ export async function handleAuthRequest(request, env, url) {
 
   // =======================================================
   // REGISTRATION RECOVERY - REQUEST OTP
-  // POST /auth/register/recovery/request
-  // Body: { email }
   // =======================================================
 
   if (
@@ -371,8 +386,6 @@ export async function handleAuthRequest(request, env, url) {
         email: body.email
       });
 
-      // Always return the same generic response for an
-      // eligible or non-eligible registration email.
       return json({
         ok: true,
         ...result
@@ -387,8 +400,6 @@ export async function handleAuthRequest(request, env, url) {
 
   // =======================================================
   // REGISTRATION RECOVERY - VERIFY OTP
-  // POST /auth/register/recovery/verify
-  // Body: { email, otp }
   // =======================================================
 
   if (
@@ -446,8 +457,6 @@ export async function handleAuthRequest(request, env, url) {
 
   // =======================================================
   // REGISTRATION RECOVERY - CONTINUE
-  // POST /auth/register/recovery/continue
-  // Body: { recoveryGrant }
   // =======================================================
 
   if (
@@ -541,7 +550,10 @@ export async function handleAuthRequest(request, env, url) {
         destination: body.destination
       });
 
-      return json({ ok: true, ...result }, 202);
+      return json({
+        ok: true,
+        ...result
+      }, 202);
     } catch (error) {
       return errorResponse(error, "OTP_REQUEST_PROCESS");
     }
@@ -590,7 +602,10 @@ export async function handleAuthRequest(request, env, url) {
         otp: body.otp.trim()
       });
 
-      return json({ ok: true, ...result });
+      return json({
+        ok: true,
+        ...result
+      });
     } catch (error) {
       return errorResponse(error, "OTP_VERIFY_PROCESS");
     }
@@ -693,7 +708,10 @@ export async function handleAuthRequest(request, env, url) {
         password: body.password
       });
 
-      return json({ ok: true, ...result });
+      return json({
+        ok: true,
+        ...result
+      });
     } catch (error) {
       return errorResponse(error, "PASSWORD_SETUP_PROCESS");
     }
