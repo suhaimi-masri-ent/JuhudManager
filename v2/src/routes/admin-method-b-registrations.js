@@ -1,0 +1,771 @@
+
+import { json } from "../lib/http.js";
+
+import {
+  authenticateSession
+} from "../auth/sessions.js";
+
+import {
+  requireAdminRole,
+  getUserCountryScope
+} from "../auth/authorization.js";
+
+import {
+  decryptValue
+} from "../auth/crypto.js";
+
+const MAX_BODY_BYTES = 4096;
+const MAX_REASON_LENGTH = 1000;
+
+const ALLOWED_VERIFICATION_METHODS = [
+  "ORIGINAL_DOCUMENT_CHECK",
+  "DIRECT_CONTACT",
+  "OTHER"
+];
+
+function httpError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function getBearerToken(request) {
+  const authorization = request.headers.get("Authorization");
+
+  if (typeof authorization !== "string") {
+    return null;
+  }
+
+  const match = authorization.match(
+    /^Bearer ([A-Za-z0-9_-]{43})$/
+  );
+
+  return match ? match[1] : null;
+}
+
+function validUserId(value) {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(value);
+}
+
+function errorResponse(error) {
+  const status = Number.isInteger(error?.status)
+    ? error.status
+    : 500;
+
+  if (status === 500) {
+    console.error("ADMIN_METHOD_B_REGISTRATION_ERROR", {
+      name: error?.name ?? "Error",
+      message: error?.message ?? "Unknown error"
+    });
+  }
+
+  return json({
+    error: status === 500
+      ? "Method B Admin service unavailable."
+      : error.message
+  }, status);
+}
+
+async function readJson(request) {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength !== null) {
+    const declaredLength = Number(contentLength);
+
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength > MAX_BODY_BYTES
+    ) {
+      throw httpError("Request body is too large.", 413);
+    }
+  }
+
+  const raw = await request.text();
+
+  if (
+    new TextEncoder().encode(raw).byteLength >
+    MAX_BODY_BYTES
+  ) {
+    throw httpError("Request body is too large.", 413);
+  }
+
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw httpError("Invalid JSON request body.", 400);
+  }
+}
+
+function validateReason(body) {
+  if (
+    !body ||
+    typeof body.reason !== "string" ||
+    !body.reason.trim() ||
+    body.reason.trim().length > MAX_REASON_LENGTH
+  ) {
+    throw httpError(
+      `A reason is required and must not exceed ${MAX_REASON_LENGTH} characters.`,
+      400
+    );
+  }
+
+  return body.reason.trim();
+}
+
+async function requireMethodBAdmin(request, env) {
+  const token = getBearerToken(request);
+
+  if (!token) {
+    throw httpError(
+      "A valid Bearer token is required.",
+      401
+    );
+  }
+
+  const session = await authenticateSession({
+    db: env.DB,
+    env,
+    token
+  });
+
+  if (!session) {
+    throw httpError(
+      "Invalid or expired session.",
+      401
+    );
+  }
+
+  const administrator = await requireAdminRole({
+    db: env.DB,
+    session
+  });
+
+  const scope = await getUserCountryScope({
+    db: env.DB,
+    session
+  });
+
+  return {
+    session,
+    administrator,
+    scope
+  };
+}
+
+async function getAccessibleRegistration({
+  db,
+  userId,
+  scope
+}) {
+  const registration = await db.prepare(
+    `SELECT
+       u.user_id,
+       u.full_name,
+       u.email,
+       u.account_status,
+       r.registration_method,
+       r.registration_country_id,
+       r.registration_status,
+       r.created_at,
+       r.updated_at,
+       r.draft_expires_at,
+       r.draft_expired_at,
+       c.country_name,
+       c.country_code
+     FROM user_registration_reviews r
+     INNER JOIN users u
+       ON u.user_id = r.user_id
+     INNER JOIN countries c
+       ON c.country_id = r.registration_country_id
+     WHERE r.user_id = ?1
+       AND r.registration_method = 'METHOD_B'
+       AND EXISTS (
+         SELECT 1
+         FROM user_country_assignments a
+         WHERE a.user_id = ?2
+           AND a.country_id = r.registration_country_id
+           AND a.assignment_role_code = 'ADMIN'
+           AND a.assignment_status = 'ACTIVE'
+       )
+       AND (
+         ?3 = 1
+         OR r.registration_country_id IN (
+           SELECT a.country_id
+           FROM user_country_assignments a
+           WHERE a.user_id = ?2
+             AND a.assignment_role_code = 'ADMIN'
+             AND a.assignment_status = 'ACTIVE'
+         )
+       )
+     LIMIT 1`
+  ).bind(
+    userId,
+    scope.userId,
+    scope.isGlobal ? 1 : 0
+  ).first();
+
+  if (!registration) {
+    throw httpError(
+      "Method B registration not found or access is not permitted.",
+      404
+    );
+  }
+
+  return registration;
+}
+
+async function listRegistrations({
+  db,
+  url,
+  scope
+}) {
+  const requestedStatus = (
+    url.searchParams.get("status") ??
+    "AWAITING_ADMIN_VERIFICATION"
+  ).trim().toUpperCase();
+
+  const allowedStatuses = [
+    "AWAITING_ADMIN_VERIFICATION",
+    "PENDING_REVIEW"
+  ];
+
+  if (!allowedStatuses.includes(requestedStatus)) {
+    throw httpError("Invalid registration status.", 400);
+  }
+
+  const limitValue = url.searchParams.get("limit");
+  const limit = limitValue === null
+    ? 20
+    : Number(limitValue);
+
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 50
+  ) {
+    throw httpError("Limit must be between 1 and 50.", 400);
+  }
+
+  const result = await db.prepare(
+    `SELECT
+       u.user_id,
+       u.full_name,
+       u.account_status,
+       r.registration_country_id,
+       c.country_name,
+       r.registration_status,
+       r.created_at,
+       r.updated_at,
+       r.draft_expires_at
+     FROM user_registration_reviews r
+     INNER JOIN users u
+       ON u.user_id = r.user_id
+     INNER JOIN countries c
+       ON c.country_id = r.registration_country_id
+     WHERE r.registration_method = 'METHOD_B'
+       AND r.registration_status = ?1
+       AND r.draft_expired_at IS NULL
+       AND (
+         ?2 = 1
+         OR EXISTS (
+           SELECT 1
+           FROM user_country_assignments a
+           WHERE a.user_id = ?3
+             AND a.country_id = r.registration_country_id
+             AND a.assignment_role_code = 'ADMIN'
+             AND a.assignment_status = 'ACTIVE'
+         )
+       )
+     ORDER BY r.created_at ASC, u.user_id ASC
+     LIMIT ?4`
+  ).bind(
+    requestedStatus,
+    scope.isGlobal ? 1 : 0,
+    scope.userId,
+    limit
+  ).all();
+
+  const registrations = (result?.results ?? []).map(row => ({
+    userId: row.user_id,
+    fullName: row.full_name,
+    accountStatus: row.account_status,
+    registrationCountryId: row.registration_country_id,
+    countryName: row.country_name,
+    registrationStatus: row.registration_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    draftExpiresAt: row.draft_expires_at
+  }));
+
+  return json({
+    ok: true,
+    status: requestedStatus,
+    count: registrations.length,
+    registrations
+  });
+}
+
+async function getRegistrationDetails({
+  db,
+  userId,
+  scope
+}) {
+  const registration = await getAccessibleRegistration({
+    db,
+    userId,
+    scope
+  });
+
+  const identityResult = await db.prepare(
+    `SELECT
+       detail_id,
+       identity_type,
+       country_code,
+       identity_status,
+       created_at,
+       updated_at
+     FROM user_registration_identity_details
+     WHERE user_id = ?1
+     ORDER BY identity_type, created_at`
+  ).bind(userId).all();
+
+  const identities = (identityResult?.results ?? []).map(row => ({
+    detailId: row.detail_id,
+    type: row.identity_type,
+    issuerCountryCode: row.country_code,
+    value: "Hidden for security",
+    status: row.identity_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+
+  return json({
+    ok: true,
+    registration: {
+      userId: registration.user_id,
+      fullName: registration.full_name,
+      email: registration.email,
+      accountStatus: registration.account_status,
+      registrationMethod: registration.registration_method,
+      registrationCountryId: registration.registration_country_id,
+      registrationCountryName: registration.country_name,
+      registrationStatus: registration.registration_status,
+      createdAt: registration.created_at,
+      updatedAt: registration.updated_at,
+      draftExpiresAt: registration.draft_expires_at,
+      draftExpiredAt: registration.draft_expired_at
+    },
+    identities
+  });
+}
+
+async function revealNationalId({
+  db,
+  env,
+  userId,
+  scope,
+  administratorId,
+  reason
+}) {
+  const registration = await getAccessibleRegistration({
+    db,
+    userId,
+    scope
+  });
+
+  if (
+    registration.registration_status !==
+      "AWAITING_ADMIN_VERIFICATION"
+  ) {
+    throw httpError(
+      "National ID can only be revealed while awaiting Admin verification.",
+      409
+    );
+  }
+
+  const identity = await db.prepare(
+    `SELECT
+       detail_id,
+       country_code,
+       encrypted_value,
+       identity_status
+     FROM user_registration_identity_details
+     WHERE user_id = ?1
+       AND identity_type = 'NATIONAL_ID'
+       AND identity_status = 'UNVERIFIED'
+     LIMIT 1`
+  ).bind(userId).first();
+
+  if (!identity || !identity.encrypted_value) {
+    throw httpError(
+      "Unverified National ID record was not found.",
+      404
+    );
+  }
+
+  const nationalId = await decryptValue(
+    env.ENCRYPTION_KEY,
+    identity.encrypted_value
+  );
+
+  const now = new Date().toISOString();
+
+  const audit = await db.prepare(
+    `INSERT INTO audit_logs (
+       audit_id,
+       actor_user_id,
+       action,
+       entity_type,
+       entity_id,
+       before_json,
+       after_json,
+       reason,
+       created_at
+     )
+     VALUES (
+       lower(hex(randomblob(16))),
+       ?1,
+       'METHOD_B_NATIONAL_ID_REVEALED',
+       'USER_REGISTRATION_IDENTITY',
+       ?2,
+       NULL,
+       ?3,
+       ?4,
+       ?5
+     )`
+  ).bind(
+    administratorId,
+    identity.detail_id,
+    JSON.stringify({
+      userId,
+      registrationCountryId:
+        registration.registration_country_id,
+      issuerCountryCode: identity.country_code
+    }),
+    reason,
+    now
+  ).run();
+
+  if ((audit?.meta?.changes ?? 0) !== 1) {
+    throw new Error(
+      "National ID reveal audit record could not be created."
+    );
+  }
+
+  return json({
+    ok: true,
+    userId,
+    issuerCountryCode: identity.country_code,
+    nationalId,
+    revealedAt: now,
+    warning: "This value is confidential. Do not copy it into ordinary notes, messages or audit records."
+  });
+}
+
+async function verifyNationalId({
+  db,
+  userId,
+  scope,
+  administratorId,
+  reason,
+  verificationMethod
+}) {
+  if (!ALLOWED_VERIFICATION_METHODS.includes(verificationMethod)) {
+    throw httpError(
+      "Invalid National ID verification method.",
+      400
+    );
+  }
+
+  const registration = await getAccessibleRegistration({
+    db,
+    userId,
+    scope
+  });
+
+  if (
+    registration.registration_status !==
+      "AWAITING_ADMIN_VERIFICATION" ||
+    registration.draft_expired_at !== null
+  ) {
+    throw httpError(
+      "Registration is not awaiting National ID verification.",
+      409
+    );
+  }
+
+  const identity = await db.prepare(
+    `SELECT
+       identity_id,
+       verification_status,
+       verification_method,
+       verified_at,
+       expires_at
+     FROM user_auth_identities
+     WHERE user_id = ?1
+       AND identity_type = 'NATIONAL_ID'
+     LIMIT 1`
+  ).bind(userId).first();
+
+  if (!identity) {
+    throw httpError(
+      "National ID authentication identity was not found.",
+      404
+    );
+  }
+
+  const now = new Date().toISOString();
+
+  const results = await db.batch([
+    db.prepare(
+      `UPDATE user_auth_identities
+       SET
+         verification_status = 'VERIFIED',
+         verification_method = 'ADMIN_MANUAL',
+         verified_by = ?1,
+         verified_at = ?2,
+         expires_at = NULL,
+         updated_at = ?2
+       WHERE identity_id = ?3
+         AND user_id = ?4
+         AND identity_type = 'NATIONAL_ID'
+         AND verification_status IN ('PENDING', 'EXPIRED')
+         AND verified_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_registration_reviews r
+           WHERE r.user_id = ?4
+             AND r.registration_method = 'METHOD_B'
+             AND r.registration_status = 'AWAITING_ADMIN_VERIFICATION'
+             AND r.draft_expired_at IS NULL
+             AND r.draft_expires_at > ?2
+         )`
+    ).bind(
+      administratorId,
+      now,
+      identity.identity_id,
+      userId
+    ),
+
+    db.prepare(
+      `INSERT INTO audit_logs (
+         audit_id,
+         actor_user_id,
+         action,
+         entity_type,
+         entity_id,
+         before_json,
+         after_json,
+         reason,
+         created_at
+       )
+       SELECT
+         lower(hex(randomblob(16))),
+         ?1,
+         'METHOD_B_NATIONAL_ID_VERIFIED',
+         'USER_REGISTRATION',
+         ?2,
+         ?3,
+         ?4,
+         ?5,
+         ?6
+       WHERE changes() = 1`
+    ).bind(
+      administratorId,
+      userId,
+      JSON.stringify({
+        verificationStatus: identity.verification_status
+      }),
+      JSON.stringify({
+        verificationStatus: "VERIFIED",
+        verificationMethod: "ADMIN_MANUAL",
+        verificationEvidenceMethod: verificationMethod,
+        verifiedBy: administratorId,
+        verifiedAt: now
+      }),
+      reason,
+      now
+    ),
+
+    db.prepare(
+      `UPDATE user_registration_reviews
+       SET
+         registration_status = 'PENDING_REVIEW',
+         updated_at = ?1
+       WHERE user_id = ?2
+         AND registration_method = 'METHOD_B'
+         AND registration_status = 'AWAITING_ADMIN_VERIFICATION'
+         AND draft_expired_at IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM user_auth_identities i
+           INNER JOIN user_registration_identity_details d
+             ON d.user_id = i.user_id
+            AND d.identity_type = 'NATIONAL_ID'
+            AND d.identity_scope = i.identity_scope
+            AND d.identity_hash = i.identity_hash
+            AND d.identity_status = 'VERIFIED'
+           WHERE i.user_id = ?2
+             AND i.identity_type = 'NATIONAL_ID'
+             AND i.verification_status = 'VERIFIED'
+             AND i.verification_method = 'ADMIN_MANUAL'
+             AND i.verified_by = ?3
+             AND i.verified_at = ?1
+             AND i.expires_at IS NULL
+         )`
+    ).bind(
+      now,
+      userId,
+      administratorId
+    )
+  ]);
+
+  const identityChanges =
+    results?.[0]?.meta?.changes ?? 0;
+
+  const reviewChanges =
+    results?.[2]?.meta?.changes ?? 0;
+
+  if (identityChanges !== 1 && reviewChanges !== 1) {
+    throw httpError(
+      "National ID verification could not be completed. Refresh the registration and check its current status.",
+      409
+    );
+  }
+
+  if (reviewChanges !== 1) {
+    throw httpError(
+      "National ID verification was recorded, but the registration could not move to review. Refresh and retry the review transition.",
+      409
+    );
+  }
+
+  return json({
+    ok: true,
+    userId,
+    identityVerificationStatus: "VERIFIED",
+    verificationMethod: "ADMIN_MANUAL",
+    verificationEvidenceMethod: verificationMethod,
+    verifiedBy: administratorId,
+    verifiedAt: now,
+    registrationStatus: "PENDING_REVIEW",
+    accountStatus: "DISABLED",
+    message: "National ID verified. Registration is now awaiting a separate approval decision."
+  });
+}
+
+export async function handleAdminMethodBRegistrationRequest(
+  request,
+  env,
+  url
+) {
+  const basePath = "/admin/method-b/registrations";
+
+  if (!url.pathname.startsWith(basePath)) {
+    return null;
+  }
+
+  try {
+    if (!["GET", "POST"].includes(request.method)) {
+      throw httpError("Method not allowed.", 405);
+    }
+
+    const {
+      session,
+      administrator,
+      scope
+    } = await requireMethodBAdmin(request, env);
+
+    if (
+      url.pathname === basePath &&
+      request.method === "GET"
+    ) {
+      return await listRegistrations({
+        db: env.DB,
+        url,
+        scope
+      });
+    }
+
+    const detailMatch = url.pathname.match(
+      /^\/admin\/method-b\/registrations\/([0-9a-f-]{36})$/i
+    );
+
+    if (
+      detailMatch &&
+      request.method === "GET"
+    ) {
+      const userId = detailMatch[1];
+
+      if (!validUserId(userId)) {
+        throw httpError("Invalid user ID.", 400);
+      }
+
+      return await getRegistrationDetails({
+        db: env.DB,
+        userId,
+        scope
+      });
+    }
+
+    const revealMatch = url.pathname.match(
+      /^\/admin\/method-b\/registrations\/([0-9a-f-]{36})\/reveal-national-id$/i
+    );
+
+    if (
+      revealMatch &&
+      request.method === "POST"
+    ) {
+      const userId = revealMatch[1];
+
+      if (!validUserId(userId)) {
+        throw httpError("Invalid user ID.", 400);
+      }
+
+      const body = await readJson(request);
+      const reason = validateReason(body);
+
+      return await revealNationalId({
+        db: env.DB,
+        env,
+        userId,
+        scope,
+        administratorId: session.userId,
+        reason
+      });
+    }
+
+    const verifyMatch = url.pathname.match(
+      /^\/admin\/method-b\/registrations\/([0-9a-f-]{36})\/verify-national-id$/i
+    );
+
+    if (
+      verifyMatch &&
+      request.method === "POST"
+    ) {
+      const userId = verifyMatch[1];
+
+      if (!validUserId(userId)) {
+        throw httpError("Invalid user ID.", 400);
+      }
+
+      const body = await readJson(request);
+      const reason = validateReason(body);
+
+      return await verifyNationalId({
+        db: env.DB,
+        userId,
+        scope,
+        administratorId: administrator.userId,
+        reason,
+        verificationMethod: body.verificationMethod
+      });
+    }
+
+    throw httpError("Method B Admin endpoint not found.", 404);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
