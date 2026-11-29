@@ -8,6 +8,12 @@ import {
 } from "../auth/otp.js";
 
 import {
+  requestRegistrationRecoveryOtp,
+  verifyRegistrationRecoveryOtp,
+  continueRegistrationRecovery
+} from "../auth/otp-recovery.js";
+
+import {
   createRegistrationDraft,
   resumeRegistrationDraft
 } from "../auth/registrations.js";
@@ -42,6 +48,21 @@ const RATE_LIMITS = {
   OTP_VERIFY: {
     scope: "OTP_VERIFY",
     limit: 20,
+    windowSeconds: 900
+  },
+  REGISTER_RECOVERY_REQUEST: {
+    scope: "REGISTER_RECOVERY_REQUEST",
+    limit: 5,
+    windowSeconds: 900
+  },
+  REGISTER_RECOVERY_VERIFY: {
+    scope: "REGISTER_RECOVERY_VERIFY",
+    limit: 10,
+    windowSeconds: 900
+  },
+  REGISTER_RECOVERY_CONTINUE: {
+    scope: "REGISTER_RECOVERY_CONTINUE",
+    limit: 10,
     windowSeconds: 900
   },
   ACTIVATION_REQUEST: {
@@ -205,7 +226,20 @@ function validResumeRegistration(body) {
   );
 }
 
+function validRecoveryEmail(body) {
+  return Boolean(
+    body &&
+    typeof body.email === "string" &&
+    body.email.trim() &&
+    body.email.length <= 254
+  );
+}
+
 export async function handleAuthRequest(request, env, url) {
+  // =======================================================
+  // REGISTRATION START
+  // =======================================================
+
   if (
     url.pathname === "/auth/register/start" &&
     request.method === "POST"
@@ -247,8 +281,10 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // Resume an incomplete registration.
-  // All submitted details must match the original draft.
+  // =======================================================
+  // REGISTRATION RESUME
+  // =======================================================
+
   if (
     url.pathname === "/auth/register/resume" &&
     request.method === "POST"
@@ -293,6 +329,184 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
+  // =======================================================
+  // REGISTRATION RECOVERY - REQUEST OTP
+  // POST /auth/register/recovery/request
+  // Body: { email }
+  // =======================================================
+
+  if (
+    url.pathname === "/auth/register/recovery/request" &&
+    request.method === "POST"
+  ) {
+    const limited = await checkRateLimit(
+      request,
+      env,
+      RATE_LIMITS.REGISTER_RECOVERY_REQUEST
+    );
+
+    if (limited) return limited;
+
+    let body;
+
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_REQUEST_READ_BODY"
+      );
+    }
+
+    if (!validRecoveryEmail(body)) {
+      return json({
+        error: "A valid email address is required."
+      }, 400);
+    }
+
+    try {
+      const result = await requestRegistrationRecoveryOtp({
+        db: env.DB,
+        env,
+        email: body.email
+      });
+
+      // Always return the same generic response for an
+      // eligible or non-eligible registration email.
+      return json({
+        ok: true,
+        ...result
+      }, 202);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_REQUEST_PROCESS"
+      );
+    }
+  }
+
+  // =======================================================
+  // REGISTRATION RECOVERY - VERIFY OTP
+  // POST /auth/register/recovery/verify
+  // Body: { email, otp }
+  // =======================================================
+
+  if (
+    url.pathname === "/auth/register/recovery/verify" &&
+    request.method === "POST"
+  ) {
+    const limited = await checkRateLimit(
+      request,
+      env,
+      RATE_LIMITS.REGISTER_RECOVERY_VERIFY
+    );
+
+    if (limited) return limited;
+
+    let body;
+
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_VERIFY_READ_BODY"
+      );
+    }
+
+    if (
+      !validRecoveryEmail(body) ||
+      typeof body.otp !== "string" ||
+      !/^\d{6}$/.test(body.otp.trim())
+    ) {
+      return json({
+        error: "A valid email address and six-digit OTP are required."
+      }, 400);
+    }
+
+    try {
+      const result = await verifyRegistrationRecoveryOtp({
+        db: env.DB,
+        env,
+        email: body.email,
+        otp: body.otp.trim()
+      });
+
+      return json({
+        ok: true,
+        ...result
+      }, 200);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_VERIFY_PROCESS"
+      );
+    }
+  }
+
+  // =======================================================
+  // REGISTRATION RECOVERY - CONTINUE
+  // POST /auth/register/recovery/continue
+  // Body: { recoveryGrant }
+  // =======================================================
+
+  if (
+    url.pathname === "/auth/register/recovery/continue" &&
+    request.method === "POST"
+  ) {
+    const limited = await checkRateLimit(
+      request,
+      env,
+      RATE_LIMITS.REGISTER_RECOVERY_CONTINUE
+    );
+
+    if (limited) return limited;
+
+    let body;
+
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_CONTINUE_READ_BODY"
+      );
+    }
+
+    if (
+      !body ||
+      typeof body.recoveryGrant !== "string" ||
+      body.recoveryGrant.length < 32 ||
+      body.recoveryGrant.length > 256
+    ) {
+      return json({
+        error: "A valid recovery grant is required."
+      }, 400);
+    }
+
+    try {
+      const result = await continueRegistrationRecovery({
+        db: env.DB,
+        env,
+        recoveryGrant: body.recoveryGrant
+      });
+
+      return json({
+        ok: true,
+        ...result
+      }, 200);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "REGISTER_RECOVERY_CONTINUE_PROCESS"
+      );
+    }
+  }
+
+  // =======================================================
+  // NORMAL REGISTRATION OTP REQUEST
+  // =======================================================
+
   if (
     url.pathname === "/auth/otp/request" &&
     request.method === "POST"
@@ -332,6 +546,10 @@ export async function handleAuthRequest(request, env, url) {
       return errorResponse(error, "OTP_REQUEST_PROCESS");
     }
   }
+
+  // =======================================================
+  // NORMAL REGISTRATION OTP VERIFICATION
+  // =======================================================
 
   if (
     url.pathname === "/auth/otp/verify" &&
@@ -378,7 +596,10 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // Password setup token request after email verification.
+  // =======================================================
+  // PASSWORD SETUP TOKEN REQUEST
+  // =======================================================
+
   if (
     url.pathname === "/auth/activation/request" &&
     request.method === "POST"
@@ -430,6 +651,10 @@ export async function handleAuthRequest(request, env, url) {
       return errorResponse(error, "PASSWORD_TOKEN_REQUEST");
     }
   }
+
+  // =======================================================
+  // INITIAL PASSWORD SETUP
+  // =======================================================
 
   if (
     url.pathname === "/auth/password/setup" &&
