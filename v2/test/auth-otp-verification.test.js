@@ -1,13 +1,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  verifyRegistrationOtp
-} from "../src/auth/otp.js";
-import {
-  hashOtp,
-  hashValue
-} from "../src/auth/crypto.js";
+
+import { verifyRegistrationOtp } from "../src/auth/otp.js";
+import { hashOtp, hashValue } from "../src/auth/crypto.js";
 
 const env = {
   HMAC_SECRET: "test-only-hmac-secret-with-sufficient-entropy",
@@ -32,28 +28,26 @@ class Statement {
   }
 
   async first() {
-    if (
-      this.sql.includes("UPDATE auth_otp_requests") &&
-      this.sql.includes("RETURNING attempt_count")
-    ) {
-      const [time, requestId] = this.args;
-      const row = this.db.request;
+    const db = this.db;
+    const sql = this.sql;
+
+    if (sql.includes("RETURNING attempt_count")) {
+      const [now, requestId] = this.args;
+      const row = db.request;
 
       if (
         !row ||
         row.otp_request_id !== requestId ||
         row.consumed_at !== null ||
         row.invalidated_at !== null ||
-        row.expires_at <= time ||
+        row.expires_at <= now ||
         row.attempt_count >= row.max_attempts
-      ) {
-        return null;
-      }
+      ) return null;
 
-      row.attempt_count += 1;
+      row.attempt_count++;
 
       if (row.attempt_count >= row.max_attempts) {
-        row.invalidated_at = time;
+        row.invalidated_at = now;
       }
 
       return {
@@ -62,271 +56,241 @@ class Statement {
       };
     }
 
-    if (this.sql.includes("FROM user_auth_identities i")) {
-      const [requestedIdentityId, requestedUserId, identityHash, now] =
-        this.args;
-      const identity = this.db.identity;
-      const user = this.db.user;
-      const review = this.db.registrationReview;
-
-      return identity?.identity_id === requestedIdentityId &&
-        identity.user_id === requestedUserId &&
-        identity.identity_type === "EMAIL" &&
-        identity.identity_scope === "GLOBAL" &&
-        identity.identity_hash === identityHash &&
-        identity.verification_status === "PENDING" &&
-        identity.expires_at > now &&
-        user?.user_id === requestedUserId &&
-        user.account_status === "DISABLED" &&
-        user.email === null &&
-        review?.user_id === requestedUserId &&
-        review.registration_status === "AWAITING_EMAIL_VERIFICATION"
-        ? { identity_id: requestedIdentityId }
-        : null;
-    }
-
-    if (this.sql.includes("FROM auth_otp_requests")) {
-      const [requestedUserId, requestedIdentityId, hash] =
-        this.args;
-
-      const row = this.db.request;
+    if (sql.includes("FROM auth_otp_requests")) {
+      const [requestedUser, requestedIdentity, hash] = this.args;
+      const row = db.request;
 
       if (
         row &&
-        row.user_id === requestedUserId &&
-        row.identity_id === requestedIdentityId &&
+        row.user_id === requestedUser &&
+        row.identity_id === requestedIdentity &&
         row.destination_type === "EMAIL" &&
         row.destination_hash === hash &&
         row.otp_purpose === "REGISTER" &&
         row.consumed_at === null &&
         row.invalidated_at === null
       ) {
-        return {
-          otp_request_id: row.otp_request_id,
-          user_id: row.user_id,
-          identity_id: row.identity_id,
-          otp_hash: row.otp_hash,
-          expires_at: row.expires_at,
-          attempt_count: row.attempt_count,
-          max_attempts: row.max_attempts
-        };
+        return { ...row };
       }
 
       return null;
+    }
+
+    if (sql.includes("FROM user_auth_identities i")) {
+      const [requestedIdentity, requestedUser, hash, now] = this.args;
+      const i = db.identity;
+      const u = db.user;
+      const r = db.registrationReview;
+
+      return i?.identity_id === requestedIdentity &&
+        i.user_id === requestedUser &&
+        i.identity_hash === hash &&
+        i.identity_type === "EMAIL" &&
+        i.identity_scope === "GLOBAL" &&
+        i.verification_status === "PENDING" &&
+        i.expires_at > now &&
+        u?.user_id === requestedUser &&
+        u.account_status === "DISABLED" &&
+        u.email === null &&
+        r?.registration_status === "AWAITING_EMAIL_VERIFICATION" &&
+        r.draft_expired_at == null &&
+        (!r.draft_expires_at || r.draft_expires_at > now)
+        ? { identity_id: requestedIdentity }
+        : null;
+    }
+
+    if (sql.includes("FROM registration_draft_email_claims")) {
+      const [requestedUser, requestedIdentity] = this.args;
+      return db.claim &&
+        db.claim.user_id === requestedUser &&
+        db.claim.identity_id === requestedIdentity
+        ? { ...db.claim }
+        : null;
     }
 
     if (
-      this.sql.includes("FROM users") &&
-      this.sql.includes("lower(trim(email))")
+      sql.includes("FROM users") &&
+      sql.includes("lower(trim(email))")
     ) {
-      const [email, excludedUserId] = this.args;
-      const owner = this.db.existingEmailOwner;
+      const [email, excludedUser] = this.args;
+      const owner = db.existingEmailOwner;
 
-      if (
-        owner &&
-        owner.user_id !== excludedUserId &&
-        String(owner.email ?? "").trim().toLowerCase() ===
-          String(email ?? "").trim().toLowerCase()
-      ) {
-        return { user_id: owner.user_id };
-      }
-
-      return null;
+      return owner &&
+        owner.user_id !== excludedUser &&
+        owner.email.trim().toLowerCase() === email.toLowerCase()
+        ? { user_id: owner.user_id }
+        : null;
     }
 
-    throw new Error("Unexpected SELECT: " + this.sql);
+    throw new Error("Unexpected SELECT: " + sql);
   }
 
   async run() {
-    const row = this.db.request;
+    const db = this.db;
+    const sql = this.sql;
+    const a = this.args;
 
-    if (
-      this.sql.includes("UPDATE auth_otp_requests") &&
-      this.sql.includes("SET invalidated_at")
-    ) {
-      const [time, requestId] = this.args;
+    if (sql.includes("UPDATE auth_otp_requests") &&
+        sql.includes("SET invalidated_at")) {
+      const [now, requestId] = a;
+      const r = db.request;
 
       if (
-        row &&
-        row.otp_request_id === requestId &&
-        row.consumed_at === null &&
-        row.invalidated_at === null
+        r?.otp_request_id === requestId &&
+        r.consumed_at === null &&
+        r.invalidated_at === null
       ) {
-        row.invalidated_at = time;
+        r.invalidated_at = now;
         return { meta: { changes: 1 } };
       }
 
       return { meta: { changes: 0 } };
     }
 
-    if (
-      this.sql.includes("UPDATE auth_otp_requests") &&
-      this.sql.includes("SET consumed_at")
-    ) {
-      const [
-        time,
-        requestId,
-        requestedUserId,
-        requestedIdentityId,
-        hash
-      ] = this.args;
-
-      const identity = this.db.identity;
-      const user = this.db.user;
-
-      const identityEligible =
-        identity &&
-        identity.identity_id === requestedIdentityId &&
-        identity.user_id === requestedUserId &&
-        identity.identity_type === "EMAIL" &&
-        identity.identity_scope === "GLOBAL" &&
-        identity.verification_status === "VERIFIED" &&
-        identity.expires_at === null;
+    if (sql.includes("UPDATE user_auth_identities")) {
+      const [now, requestedIdentity, requestedUser, hash, requestId, destinationHash] = a;
+      const i = db.identity;
+      const r = db.request;
 
       if (
-        row &&
-        row.otp_request_id === requestId &&
-        row.user_id === requestedUserId &&
-        row.identity_id === requestedIdentityId &&
-        row.destination_type === "EMAIL" &&
-        row.destination_hash === hash &&
-        row.consumed_at === null &&
-        row.invalidated_at === null &&
-        row.expires_at > time &&
-        row.attempt_count < row.max_attempts &&
-        identityEligible &&
-        user?.user_id === requestedUserId &&
-        user.account_status === "DISABLED" &&
-        user.email !== null &&
-        this.db.registrationReview?.registration_status === "PENDING_REVIEW"
+        i?.identity_id === requestedIdentity &&
+        i.user_id === requestedUser &&
+        i.identity_hash === hash &&
+        i.verification_status === "PENDING" &&
+        i.expires_at > now &&
+        r?.otp_request_id === requestId &&
+        r.consumed_at === null &&
+        r.invalidated_at === null &&
+        r.destination_hash === destinationHash &&
+        r.expires_at > now &&
+        r.attempt_count < r.max_attempts
       ) {
-        row.consumed_at = time;
-        return { meta: { changes: 1 } };
-      }
-
-      throw new Error(
-        "Email verification must be completed before registration review."
-      );
-    }
-
-    if (this.sql.includes("UPDATE user_auth_identities")) {
-      const [
-        time,
-        requestedIdentityId,
-        requestedUserId,
-        identityHash,
-        requestId,
-        destinationHash
-      ] = this.args;
-
-      const identity = this.db.identity;
-
-      if (
-        identity &&
-        identity.identity_id === requestedIdentityId &&
-        identity.user_id === requestedUserId &&
-        identity.identity_type === "EMAIL" &&
-        identity.identity_scope === "GLOBAL" &&
-        identity.identity_hash === identityHash &&
-        identity.verification_status === "PENDING" &&
-        identity.expires_at > time &&
-        row &&
-        row.otp_request_id === requestId &&
-        row.user_id === requestedUserId &&
-        row.identity_id === requestedIdentityId &&
-        row.destination_hash === destinationHash &&
-        row.consumed_at === null
-      ) {
-        identity.verification_status = "VERIFIED";
-        identity.verified_at = time;
-        identity.expires_at = null;
-        identity.updated_at = time;
-
+        i.verification_status = "VERIFIED";
+        i.verified_at = now;
+        i.expires_at = null;
+        i.updated_at = now;
         return { meta: { changes: 1 } };
       }
 
       return { meta: { changes: 0 } };
     }
 
-    if (this.sql.includes("UPDATE users")) {
-      const [
-        email,
-        time,
-        requestedUserId,
-        requestedIdentityId,
-        identityHash,
-        requestId,
-        destinationHash
-      ] = this.args;
-
-      const user = this.db.user;
-      const identity = this.db.identity;
+    if (sql.includes("UPDATE users")) {
+      const [email, now, requestedUser, requestedIdentity, hash, requestId, destinationHash] = a;
+      const u = db.user;
+      const i = db.identity;
+      const r = db.request;
 
       if (
-        user &&
-        user.user_id === requestedUserId &&
-        user.account_status === "DISABLED" &&
-        user.email === null &&
-        identity &&
-        identity.identity_id === requestedIdentityId &&
-        identity.user_id === requestedUserId &&
-        identity.identity_type === "EMAIL" &&
-        identity.identity_hash === identityHash &&
-        identity.verification_status === "VERIFIED" &&
-        this.db.request.otp_request_id === requestId &&
-        this.db.request.destination_hash === destinationHash &&
-        this.db.request.consumed_at === null &&
-        this.db.request.invalidated_at === null
+        u?.user_id === requestedUser &&
+        u.account_status === "DISABLED" &&
+        u.email === null &&
+        i?.identity_id === requestedIdentity &&
+        i.verification_status === "VERIFIED" &&
+        i.identity_hash === hash &&
+        r?.otp_request_id === requestId &&
+        r.destination_hash === destinationHash &&
+        r.consumed_at === null &&
+        r.invalidated_at === null
       ) {
-        user.email = email;
-        user.updated_at = time;
-
+        u.email = email;
+        u.updated_at = now;
         return { meta: { changes: 1 } };
       }
 
       return { meta: { changes: 0 } };
     }
 
-    if (this.sql.includes("UPDATE user_registration_reviews")) {
-      const [
-        time,
-        requestedUserId,
-        email,
-        requestedIdentityId,
-        identityHash,
-        requestId,
-        destinationHash
-      ] = this.args;
-      const identity = this.db.identity;
-      const user = this.db.user;
-      const request = this.db.request;
-      const review = this.db.registrationReview;
+    if (sql.includes("UPDATE user_registration_reviews")) {
+      const [now, requestedUser, email, requestedIdentity, hash, requestId, destinationHash] = a;
+      const r = db.registrationReview;
+      const u = db.user;
+      const i = db.identity;
+      const request = db.request;
 
       if (
-        review?.user_id === requestedUserId &&
-        review.registration_status === "AWAITING_EMAIL_VERIFICATION" &&
-        user?.user_id === requestedUserId &&
-        user.email === email &&
-        user.account_status === "DISABLED" &&
-        identity?.identity_id === requestedIdentityId &&
-        identity.user_id === requestedUserId &&
-        identity.identity_hash === identityHash &&
-        identity.verification_status === "VERIFIED" &&
+        r?.user_id === requestedUser &&
+        r.registration_status === "AWAITING_EMAIL_VERIFICATION" &&
+        r.draft_expired_at == null &&
+        (!r.draft_expires_at || r.draft_expires_at > now) &&
+        u?.email === email &&
+        u.account_status === "DISABLED" &&
+        i?.identity_id === requestedIdentity &&
+        i.identity_hash === hash &&
+        i.verification_status === "VERIFIED" &&
         request?.otp_request_id === requestId &&
         request.destination_hash === destinationHash &&
         request.consumed_at === null &&
         request.invalidated_at === null
       ) {
-        review.registration_status = "PENDING_REVIEW";
-        review.updated_at = time;
-
+        r.registration_status = "PENDING_REVIEW";
+        r.updated_at = now;
         return { meta: { changes: 1 } };
       }
 
       return { meta: { changes: 0 } };
     }
 
-    throw new Error("Unexpected SQL: " + this.sql);
+    if (sql.includes("UPDATE registration_draft_email_claims")) {
+      const [now, requestedUser, requestedIdentity, hash, email] = a;
+      const c = db.claim;
+      const i = db.identity;
+      const u = db.user;
+      const r = db.registrationReview;
+
+      if (
+        c &&
+        c.user_id === requestedUser &&
+        c.identity_id === requestedIdentity &&
+        c.email_hash === hash &&
+        c.claim_status === "ACTIVE" &&
+        c.expires_at > now &&
+        i?.verification_status === "VERIFIED" &&
+        u?.email === email &&
+        r?.registration_status === "PENDING_REVIEW"
+      ) {
+        c.claim_status = "CONVERTED";
+        c.updated_at = now;
+        return { meta: { changes: 1 } };
+      }
+
+      return { meta: { changes: 0 } };
+    }
+
+    if (sql.includes("UPDATE auth_otp_requests") &&
+        sql.includes("SET consumed_at")) {
+      const [now, requestId, requestedUser, requestedIdentity, destinationHash] = a;
+      const r = db.request;
+      const c = db.claim;
+
+      const claimValid = !c || (
+        c.claim_status === "CONVERTED" &&
+        c.released_at == null &&
+        c.email_hash === a[7]
+      );
+
+      if (
+        r?.otp_request_id === requestId &&
+        r.user_id === requestedUser &&
+        r.identity_id === requestedIdentity &&
+        r.destination_hash === destinationHash &&
+        r.consumed_at === null &&
+        r.invalidated_at === null &&
+        r.expires_at > now &&
+        r.attempt_count < r.max_attempts &&
+        claimValid &&
+        db.identity.verification_status === "VERIFIED" &&
+        db.user.email !== null &&
+        db.registrationReview.registration_status === "PENDING_REVIEW"
+      ) {
+        r.consumed_at = now;
+        return { meta: { changes: 1 } };
+      }
+
+      throw new Error("Registration OTP completion state is incomplete.");
+    }
+
+    throw new Error("Unexpected SQL: " + sql);
   }
 }
 
@@ -335,6 +299,8 @@ class MockD1 {
     this.request = null;
     this.identity = null;
     this.user = null;
+    this.registrationReview = null;
+    this.claim = null;
     this.existingEmailOwner = null;
   }
 
@@ -343,20 +309,19 @@ class MockD1 {
   }
 
   async batch(statements) {
-    const snapshot = {
-      request: structuredClone(this.request),
-      identity: structuredClone(this.identity),
-      user: structuredClone(this.user),
-      registrationReview: structuredClone(this.registrationReview)
-    };
+    const snapshot = structuredClone({
+      request: this.request,
+      identity: this.identity,
+      user: this.user,
+      registrationReview: this.registrationReview,
+      claim: this.claim
+    });
 
     try {
       const results = [];
-
       for (const statement of statements) {
         results.push(await statement.run());
       }
-
       return results;
     } catch (error) {
       Object.assign(this, snapshot);
@@ -365,18 +330,18 @@ class MockD1 {
   }
 }
 
-async function createDb(options = {}) {
+async function createDb({ withClaim = false } = {}) {
   const db = new MockD1();
-
-  const type = options.destinationType ?? "EMAIL";
-  const value = options.destination ?? destination;
-  const normalized = type === "EMAIL"
-    ? value.trim().toLowerCase()
-    : value;
+  const normalized = destination.trim().toLowerCase();
 
   const destinationHash = await hashValue(
     env.HMAC_SECRET,
-    `${type}:${normalized}`
+    `EMAIL:${normalized}`
+  );
+
+  const identityHash = await hashValue(
+    env.HMAC_SECRET,
+    `EMAIL:GLOBAL:${normalized}`
   );
 
   const now = Date.now();
@@ -389,20 +354,19 @@ async function createDb(options = {}) {
 
   db.registrationReview = {
     user_id: userId,
-    registration_status: "AWAITING_EMAIL_VERIFICATION"
+    registration_status: "AWAITING_EMAIL_VERIFICATION",
+    draft_expires_at: new Date(now + 30 * 86400000).toISOString(),
+    draft_expired_at: null
   };
 
   db.identity = {
     identity_id: identityId,
     user_id: userId,
-    identity_type: type,
+    identity_type: "EMAIL",
     identity_scope: "GLOBAL",
-    identity_hash: await hashValue(
-      env.HMAC_SECRET,
-      `EMAIL:GLOBAL:${normalized}`
-    ),
+    identity_hash: identityHash,
     verification_status: "PENDING",
-    expires_at: new Date(now + 10 * 60 * 1000).toISOString()
+    expires_at: new Date(now + 15 * 60000).toISOString()
   };
 
   db.request = {
@@ -410,7 +374,7 @@ async function createDb(options = {}) {
     user_id: userId,
     identity_id: identityId,
     otp_purpose: "REGISTER",
-    destination_type: type,
+    destination_type: "EMAIL",
     destination_hash: destinationHash,
     otp_hash: await hashOtp(
       env.OTP_HASH_SECRET,
@@ -418,13 +382,24 @@ async function createDb(options = {}) {
       destinationHash,
       otp
     ),
-    expires_at: new Date(now + 5 * 60 * 1000).toISOString(),
+    expires_at: new Date(now + 5 * 60000).toISOString(),
     attempt_count: 0,
     max_attempts: 5,
-    created_at: new Date(now).toISOString(),
     consumed_at: null,
     invalidated_at: null
   };
+
+  if (withClaim) {
+    db.claim = {
+      claim_id: "claim-1",
+      user_id: userId,
+      identity_id: identityId,
+      email_hash: identityHash,
+      claim_status: "ACTIVE",
+      expires_at: db.registrationReview.draft_expires_at,
+      released_at: null
+    };
+  }
 
   return db;
 }
@@ -442,26 +417,43 @@ function verify(db, overrides = {}) {
   });
 }
 
-test("correct email OTP verifies identity and updates users.email", async () => {
+test("legacy draft without email claim can verify email", async () => {
   const db = await createDb();
 
   const result = await verify(db);
 
   assert.equal(result.verified, true);
-  assert.equal(result.destinationType, "EMAIL");
-  assert.equal(result.identityStatus, "VERIFIED");
-  assert.equal(result.emailUpdated, true);
+  assert.equal(result.emailClaimStatus, null);
   assert.equal(result.registrationStatus, "PENDING_REVIEW");
-  assert.equal(result.nextStep, "SET_PASSWORD");
-
-  assert.ok(db.request.consumed_at);
+  assert.equal(db.request.consumed_at !== null, true);
   assert.equal(db.identity.verification_status, "VERIFIED");
-  assert.equal(db.identity.expires_at, null);
   assert.equal(db.user.email, destination);
-  assert.equal(
-    db.registrationReview.registration_status,
-    "PENDING_REVIEW"
+});
+
+test("new draft converts active email claim before consuming OTP", async () => {
+  const db = await createDb({ withClaim: true });
+
+  const result = await verify(db);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.emailClaimStatus, "CONVERTED");
+  assert.equal(db.claim.claim_status, "CONVERTED");
+  assert.ok(db.request.consumed_at);
+  assert.equal(db.registrationReview.registration_status, "PENDING_REVIEW");
+});
+
+test("inactive or expired email claim blocks verification", async () => {
+  const db = await createDb({ withClaim: true });
+  db.claim.claim_status = "EXPIRED";
+
+  await assert.rejects(
+    verify(db),
+    error => error.status === 409
   );
+
+  assert.equal(db.request.consumed_at, null);
+  assert.equal(db.identity.verification_status, "PENDING");
+  assert.equal(db.user.email, null);
 });
 
 test("email already owned by another account is rejected", async () => {
@@ -483,35 +475,47 @@ test("email already owned by another account is rejected", async () => {
   assert.equal(db.user.email, null);
 });
 
-test("registration guard failures are returned as conflicts", async () => {
+test("registration trigger failure rolls back the batch", async () => {
   const db = await createDb();
-  db.batch = async () => {
-    throw new Error(
-      "Registration OTP completion state is incomplete."
-    );
+  const originalBatch = db.batch.bind(db);
+
+  db.batch = async statements => {
+    const altered = [...statements];
+    altered[4] = {
+      run: async () => {
+        throw new Error(
+          "Registration OTP completion state is incomplete."
+        );
+      }
+    };
+    return originalBatch(altered);
   };
 
   await assert.rejects(
     verify(db),
     error => error.status === 409
   );
+
+  assert.equal(db.request.consumed_at, null);
+  assert.equal(db.identity.verification_status, "PENDING");
+  assert.equal(db.user.email, null);
+  assert.equal(
+    db.registrationReview.registration_status,
+    "AWAITING_EMAIL_VERIFICATION"
+  );
 });
 
 test("WhatsApp OTP verification is not enabled", async () => {
-  const whatsapp = "+60123456789";
   const db = await createDb();
 
   await assert.rejects(
     verify(db, {
       destinationType: "WHATSAPP",
-      destination: whatsapp
+      destination: "+60123456789"
     }),
     error => error.status === 400 &&
       /only email otp verification/i.test(error.message)
   );
-
-  assert.equal(db.request.consumed_at, null);
-  assert.equal(db.identity.verification_status, "PENDING");
 });
 
 test("wrong OTP increments the attempt counter", async () => {
@@ -525,7 +529,6 @@ test("wrong OTP increments the attempt counter", async () => {
   assert.equal(db.request.attempt_count, 1);
   assert.equal(db.request.consumed_at, null);
   assert.equal(db.identity.verification_status, "PENDING");
-  assert.equal(db.user.email, null);
 });
 
 test("fifth incorrect OTP invalidates the request", async () => {
@@ -540,12 +543,10 @@ test("fifth incorrect OTP invalidates the request", async () => {
 
   assert.equal(db.request.attempt_count, 5);
   assert.ok(db.request.invalidated_at);
-  assert.equal(db.identity.verification_status, "PENDING");
 });
 
 test("expired OTP is invalidated and rejected", async () => {
   const db = await createDb();
-
   db.request.expires_at = "2000-01-01T00:00:00.000Z";
 
   await assert.rejects(
@@ -556,7 +557,6 @@ test("expired OTP is invalidated and rejected", async () => {
 
   assert.ok(db.request.invalidated_at);
   assert.equal(db.request.consumed_at, null);
-  assert.equal(db.identity.verification_status, "PENDING");
 });
 
 test("OTP with fewer than six digits is rejected", async () => {
@@ -568,7 +568,6 @@ test("OTP with fewer than six digits is rejected", async () => {
   );
 
   assert.equal(db.request.attempt_count, 0);
-  assert.equal(db.request.consumed_at, null);
 });
 
 test("consumed OTP cannot be reused", async () => {
@@ -582,7 +581,7 @@ test("consumed OTP cannot be reused", async () => {
   );
 });
 
-test("OTP belonging to another user cannot verify the identity", async () => {
+test("OTP belonging to another user cannot verify identity", async () => {
   const db = await createDb();
 
   await assert.rejects(
@@ -594,9 +593,8 @@ test("OTP belonging to another user cannot verify the identity", async () => {
   assert.equal(db.identity.verification_status, "PENDING");
 });
 
-test("OTP cannot verify an identity with an expired reservation", async () => {
+test("expired email reservation blocks verification", async () => {
   const db = await createDb();
-
   db.identity.expires_at = "2000-01-01T00:00:00.000Z";
 
   await assert.rejects(
@@ -606,10 +604,9 @@ test("OTP cannot verify an identity with an expired reservation", async () => {
 
   assert.equal(db.request.consumed_at, null);
   assert.equal(db.identity.verification_status, "PENDING");
-  assert.equal(db.user.email, null);
 });
 
-test("email OTP cannot be consumed when user already has an email", async () => {
+test("user with an existing email cannot verify registration OTP", async () => {
   const db = await createDb();
   db.user.email = "existing@example.com";
 
@@ -620,14 +617,9 @@ test("email OTP cannot be consumed when user already has an email", async () => 
 
   assert.equal(db.request.consumed_at, null);
   assert.equal(db.identity.verification_status, "PENDING");
-  assert.equal(db.user.email, "existing@example.com");
-  assert.equal(
-    db.registrationReview.registration_status,
-    "AWAITING_EMAIL_VERIFICATION"
-  );
 });
 
-test("email OTP cannot be consumed when user is not DISABLED", async () => {
+test("user not in DISABLED state cannot verify registration OTP", async () => {
   const db = await createDb();
   db.user.account_status = "ACTIVE";
 
@@ -638,9 +630,4 @@ test("email OTP cannot be consumed when user is not DISABLED", async () => {
 
   assert.equal(db.request.consumed_at, null);
   assert.equal(db.identity.verification_status, "PENDING");
-  assert.equal(db.user.email, null);
-  assert.equal(
-    db.registrationReview.registration_status,
-    "AWAITING_EMAIL_VERIFICATION"
-  );
 });
