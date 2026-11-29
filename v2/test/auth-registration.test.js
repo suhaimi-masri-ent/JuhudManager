@@ -29,19 +29,15 @@ class Statement {
   }
 
   async first() {
-    const sql = this.sql;
-    const db = this.db;
+    const { db, sql, args } = this;
 
     if (sql.includes("FROM registration_lifecycle_settings")) {
-      const setting = db.retentionDays;
-      return setting == null
+      return db.retentionDays == null
         ? null
-        : { setting_value: String(setting) };
+        : { setting_value: String(db.retentionDays) };
     }
 
-    if (
-      sql.includes("FROM registration_start_idempotency")
-    ) {
+    if (sql.includes("FROM registration_start_idempotency")) {
       return null;
     }
 
@@ -56,8 +52,7 @@ class Statement {
       sql.includes("FROM users") &&
       sql.includes("LOWER(TRIM(email))")
     ) {
-      const [email] = this.args;
-      const normalized = String(email).trim().toLowerCase();
+      const normalized = String(args[0]).trim().toLowerCase();
 
       const owner = db.users.find(user =>
         user.email &&
@@ -71,12 +66,10 @@ class Statement {
   }
 
   async run() {
-    const db = this.db;
-    const sql = this.sql;
-    const a = this.args;
+    const { db, sql, args } = this;
 
     if (sql.includes("INSERT INTO users")) {
-      const [userId, fullName] = a;
+      const [userId, fullName] = args;
 
       if (db.users.some(user => user.user_id === userId)) {
         throw new Error("UNIQUE constraint failed: users.user_id");
@@ -93,7 +86,7 @@ class Statement {
     }
 
     if (sql.includes("INSERT INTO user_registration_reviews")) {
-      const [userId, expiresAt, startedAt] = a;
+      const [userId, expiresAt, startedAt] = args;
 
       db.reviews.push({
         user_id: userId,
@@ -106,11 +99,7 @@ class Statement {
       return { meta: { changes: 1 } };
     }
 
-    if (
-      sql.includes(
-        "INSERT INTO user_registration_identity_details"
-      )
-    ) {
+    if (sql.includes("INSERT INTO user_registration_identity_details")) {
       const national = sql.includes("'NATIONAL_ID'");
 
       if (national) {
@@ -121,7 +110,7 @@ class Statement {
           identityScope,
           identityHash,
           encryptedValue
-        ] = a;
+        ] = args;
 
         const duplicate = db.details.some(item =>
           item.identity_type === "NATIONAL_ID" &&
@@ -156,7 +145,7 @@ class Statement {
         userId,
         identityHash,
         encryptedValue
-      ] = a;
+      ] = args;
 
       const duplicate = db.details.some(item =>
         item.identity_type === "WHATSAPP" &&
@@ -194,7 +183,7 @@ class Statement {
         encryptedValue,
         expiresAt,
         createdAt
-      ] = a;
+      ] = args;
 
       const duplicate = db.identities.some(item =>
         item.identity_type === "EMAIL" &&
@@ -228,19 +217,17 @@ class Statement {
       return { meta: { changes: 1 } };
     }
 
-    if (
-      sql.includes("INSERT INTO registration_draft_email_claims")
-    ) {
+    if (sql.includes("INSERT INTO registration_draft_email_claims")) {
+      // SQL sebenar menggunakan 6 parameter.
+      // hash_key_version dan claim_status ditetapkan terus dalam SQL.
       const [
         claimId,
         userId,
         identityId,
         emailHash,
-        hashKeyVersion,
-        claimStatus,
         retentionStartedAt,
         expiresAt
-      ] = a;
+      ] = args;
 
       const identity = db.identities.find(item =>
         item.identity_id === identityId &&
@@ -271,8 +258,8 @@ class Statement {
         user_id: userId,
         identity_id: identityId,
         email_hash: emailHash,
-        hash_key_version: hashKeyVersion,
-        claim_status: claimStatus,
+        hash_key_version: 1,
+        claim_status: "ACTIVE",
         retention_started_at: retentionStartedAt,
         expires_at: expiresAt,
         released_at: null
@@ -289,7 +276,7 @@ class Statement {
         userId,
         createdAt,
         expiresAt
-      ] = a;
+      ] = args;
 
       db.idempotency.push({
         idempotency_id: idempotencyId,
@@ -347,6 +334,7 @@ class MockD1 {
       this.identities = snapshot.identities;
       this.claims = snapshot.claims;
       this.idempotency = snapshot.idempotency;
+
       throw error;
     }
   }
@@ -391,16 +379,9 @@ test("creates a disabled registration draft", async () => {
   assert.equal(db.identities.length, 1);
   assert.equal(db.claims.length, 1);
 
-  assert.equal(
-    db.reviews[0].registration_status,
-    "AWAITING_EMAIL_VERIFICATION"
-  );
-
-  assert.equal(
-    db.identities[0].verification_status,
-    "PENDING"
-  );
-
+  assert.equal(db.reviews[0].registration_status,
+    "AWAITING_EMAIL_VERIFICATION");
+  assert.equal(db.identities[0].verification_status, "PENDING");
   assert.equal(db.claims[0].claim_status, "ACTIVE");
 });
 
@@ -426,16 +407,8 @@ test("registration draft retention defaults to 30 days", async () => {
   const expires = new Date(review.draft_expires_at).getTime();
 
   assert.equal(expires - started, 30 * 24 * 60 * 60 * 1000);
-
-  assert.equal(
-    db.claims[0].expires_at,
-    review.draft_expires_at
-  );
-
-  assert.notEqual(
-    db.identities[0].expires_at,
-    review.draft_expires_at
-  );
+  assert.equal(db.claims[0].expires_at, review.draft_expires_at);
+  assert.notEqual(db.identities[0].expires_at, review.draft_expires_at);
 });
 
 test("configured draft retention is applied", async () => {
@@ -457,9 +430,12 @@ test("normalizes full name, country code and email", async () => {
   await create(db);
 
   assert.equal(db.users[0].full_name, "TEST USER");
-  assert.equal(db.details.find(
+
+  const national = db.details.find(
     item => item.identity_type === "NATIONAL_ID"
-  ).country_code, "MY");
+  );
+
+  assert.equal(national.country_code, "MY");
 
   const expectedEmailHash = await hashValue(
     env.HMAC_SECRET,
@@ -552,7 +528,6 @@ test("invalid registration input is rejected before database writes", async () =
 
 test("new registration records are created in one atomic batch", async () => {
   const db = new MockD1();
-
   const originalBatch = db.batch.bind(db);
 
   db.batch = async statements => {
@@ -591,6 +566,7 @@ test("failed registration batch rolls back all inserted records", async () => {
       db.details = snapshot.details;
       db.identities = snapshot.identities;
       db.claims = snapshot.claims;
+
       throw error;
     }
   };
