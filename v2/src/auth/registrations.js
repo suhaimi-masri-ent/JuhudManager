@@ -352,41 +352,53 @@ async function ensureEmailClaim({
 
   const claimId = crypto.randomUUID();
 
-  await db.prepare(
-    `INSERT INTO registration_draft_email_claims (
-       claim_id,
-       user_id,
-       identity_id,
-       email_hash,
-       hash_key_version,
-       claim_status,
-       retention_started_at,
-       expires_at
-     )
-     SELECT
-       ?1, ?2, ?3, ?4, 1, 'ACTIVE', ?5, ?6
-     WHERE EXISTS (
-       SELECT 1
-       FROM user_auth_identities
-       WHERE identity_id = ?3
-         AND user_id = ?2
-         AND identity_type = 'EMAIL'
-         AND identity_scope = 'GLOBAL'
-         AND identity_hash = ?4
-         AND verified_at IS NULL
-     )`
-  ).bind(
-    claimId,
-    userId,
-    identityId,
-    emailHash,
-    retentionStartedAt,
-    draftExpiresAt
-  ).run();
+  try {
+    await db.prepare(
+      `INSERT INTO registration_draft_email_claims (
+         claim_id,
+         user_id,
+         identity_id,
+         email_hash,
+         hash_key_version,
+         claim_status,
+         retention_started_at,
+         expires_at
+       )
+       SELECT
+         ?1, ?2, ?3, ?4, 1, 'ACTIVE', ?5, ?6
+       WHERE EXISTS (
+         SELECT 1
+         FROM user_auth_identities
+         WHERE identity_id = ?3
+           AND user_id = ?2
+           AND identity_type = 'EMAIL'
+           AND identity_scope = 'GLOBAL'
+           AND identity_hash = ?4
+           AND verified_at IS NULL
+       )`
+    ).bind(
+      claimId,
+      userId,
+      identityId,
+      emailHash,
+      retentionStartedAt,
+      draftExpiresAt
+    ).run();
+  } catch (error) {
+    // A concurrent resume may have inserted the same claim first.
+    if (!isUniqueConstraintError(error)) {
+      throw error;
+    }
+  }
 
+  // Read the persisted claim again, including a concurrent winner.
   const claim = await findClaim(db, userId, identityId);
 
-  if (!claim || claim.claim_status !== "ACTIVE") {
+  if (
+    !claim ||
+    claim.claim_status !== "ACTIVE" ||
+    claim.expires_at <= retentionStartedAt
+  ) {
     throw httpError("Unable to reserve the registration email.", 409);
   }
 
@@ -503,6 +515,14 @@ export async function createRegistrationDraft({
       env.HMAC_SECRET,
       `REGISTRATION_IDEMPOTENCY:v1:${idempotencyKey}`
     );
+
+    // The 24-hour idempotency window is authoritative.
+    // Hourly cleanup remains a backstop, not a prerequisite.
+    await db.prepare(
+      `DELETE FROM registration_start_idempotency
+       WHERE idempotency_key_hash = ?1
+         AND expires_at <= ?2`
+    ).bind(keyHash, nowIso).run();
 
     const previous = await findIdempotencyRecord(db, keyHash);
 
@@ -954,9 +974,11 @@ export async function resumeRegistrationDraft({
   const retentionExpiry = current.draft_expires_at ??
     addDays(now, await getRetentionDays(db));
 
-  if (current.verification_status === "PENDING" &&
-      current.expires_at &&
-      current.expires_at > nowIso) {
+  if (
+    current.verification_status === "PENDING" &&
+    current.expires_at &&
+    current.expires_at > nowIso
+  ) {
     if (!claim) {
       await ensureEmailClaim({
         db,
