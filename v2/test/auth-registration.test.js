@@ -25,6 +25,22 @@ class Statement {
   }
 
   async first() {
+    
+    if (
+      this.sql.includes("FROM users") &&
+      this.sql.includes("lower(trim(email))")
+    ) {
+      const [email] = this.args;
+
+      const owner = this.db.users.find(x =>
+        x.email &&
+        x.email.trim().toLowerCase() ===
+          String(email).trim().toLowerCase()
+      );
+
+      return owner ? { user_id: owner.user_id } : null;
+    }
+
     if (
       this.sql.includes("FROM users u") &&
       this.sql.includes("user_registration_identity_details n")
@@ -628,3 +644,32 @@ test("expired drafts cannot be resumed", async () => {
   assert.equal(db.users.length, 1);
   assert.equal(db.details.length, 2);
 });
+
+
+test("an email already stored on another account is rejected", async () => {
+  const db = new MockD1();
+
+  db.users.push({
+    user_id: "existing-account",
+    full_name: "EXISTING ACCOUNT",
+    email: "claimed@example.com",
+    account_status: "ACTIVE"
+  });
+
+  await assert.rejects(
+    createRegistrationDraft({
+      db,
+      env,
+      ...validInput({
+        email: "CLAIMED@example.com"
+      })
+    }),
+    error => error.status === 409
+  );
+
+  assert.equal(db.users.length, 1);
+  assert.equal(db.reviews.length, 0);
+  assert.equal(db.details.length, 0);
+  assert.equal(db.identities.length, 0);
+});
+
