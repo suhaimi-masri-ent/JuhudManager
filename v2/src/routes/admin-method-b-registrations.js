@@ -181,20 +181,13 @@ async function getAccessibleRegistration({
        ON c.country_id = r.registration_country_id
      WHERE r.user_id = ?1
        AND r.registration_method = 'METHOD_B'
-       AND EXISTS (
-         SELECT 1
-         FROM user_country_assignments a
-         WHERE a.user_id = ?2
-           AND a.country_id = r.registration_country_id
-           AND a.assignment_role_code = 'ADMIN'
-           AND a.assignment_status = 'ACTIVE'
-       )
        AND (
          ?3 = 1
-         OR r.registration_country_id IN (
-           SELECT a.country_id
+         OR EXISTS (
+           SELECT 1
            FROM user_country_assignments a
            WHERE a.user_id = ?2
+             AND a.country_id = r.registration_country_id
              AND a.assignment_role_code = 'ADMIN'
              AND a.assignment_status = 'ACTIVE'
          )
@@ -377,7 +370,8 @@ async function revealNationalId({
 
   if (
     registration.registration_status !==
-      "AWAITING_ADMIN_VERIFICATION"
+      "AWAITING_ADMIN_VERIFICATION" ||
+    registration.draft_expired_at !== null
   ) {
     throw httpError(
       "National ID can only be revealed while awaiting Admin verification.",
@@ -488,19 +482,22 @@ async function verifyNationalId({
   if (
     registration.registration_status !==
       "AWAITING_ADMIN_VERIFICATION" ||
-    registration.draft_expired_at !== null
+    registration.draft_expired_at !== null ||
+    !registration.draft_expires_at ||
+    registration.draft_expires_at <= new Date().toISOString()
   ) {
     throw httpError(
-      "Registration is not awaiting National ID verification.",
+      "Registration is not eligible for National ID verification.",
       409
     );
   }
 
-  const identity = await db.prepare(
+  let identity = await db.prepare(
     `SELECT
        identity_id,
        verification_status,
        verification_method,
+       verified_by,
        verified_at,
        expires_at
      FROM user_auth_identities
@@ -516,10 +513,34 @@ async function verifyNationalId({
     );
   }
 
-  const now = new Date().toISOString();
+  let verificationRecordedNow = false;
+  let verifiedAt = identity.verified_at;
 
-  const results = await db.batch([
-    db.prepare(
+  if (
+    identity.verification_status === "VERIFIED" &&
+    identity.verification_method === "ADMIN_MANUAL" &&
+    identity.verified_by &&
+    identity.verified_at &&
+    identity.expires_at === null
+  ) {
+    // Supports retry if identity verification succeeded
+    // but the review status transition did not complete.
+  } else {
+    if (
+      !["PENDING", "EXPIRED"].includes(
+        identity.verification_status
+      ) ||
+      identity.verified_at !== null
+    ) {
+      throw httpError(
+        "National ID identity is not eligible for manual verification.",
+        409
+      );
+    }
+
+    verifiedAt = new Date().toISOString();
+
+    const update = await db.prepare(
       `UPDATE user_auth_identities
        SET
          verification_status = 'VERIFIED',
@@ -544,12 +565,57 @@ async function verifyNationalId({
          )`
     ).bind(
       administratorId,
-      now,
+      verifiedAt,
       identity.identity_id,
       userId
-    ),
+    ).run();
 
-    db.prepare(
+    if ((update?.meta?.changes ?? 0) !== 1) {
+      throw httpError(
+        "National ID verification could not be recorded. Refresh and try again.",
+        409
+      );
+    }
+
+    verificationRecordedNow = true;
+  }
+
+  // Reload the identity so retries use the original verifier
+  // and timestamp, not a newly generated timestamp.
+  identity = await db.prepare(
+    `SELECT
+       identity_id,
+       verification_status,
+       verification_method,
+       verified_by,
+       verified_at,
+       expires_at
+     FROM user_auth_identities
+     WHERE identity_id = ?1
+       AND user_id = ?2`
+  ).bind(
+    identity.identity_id,
+    userId
+  ).first();
+
+  if (
+    !identity ||
+    identity.verification_status !== "VERIFIED" ||
+    identity.verification_method !== "ADMIN_MANUAL" ||
+    !identity.verified_by ||
+    !identity.verified_at ||
+    identity.expires_at !== null
+  ) {
+    throw httpError(
+      "Manual National ID verification is incomplete.",
+      409
+    );
+  }
+
+  verifiedAt = identity.verified_at;
+
+  if (verificationRecordedNow) {
+    const audit = await db.prepare(
       `INSERT INTO audit_logs (
          audit_id,
          actor_user_id,
@@ -561,7 +627,7 @@ async function verifyNationalId({
          reason,
          created_at
        )
-       SELECT
+       VALUES (
          lower(hex(randomblob(16))),
          ?1,
          'METHOD_B_NATIONAL_ID_VERIFIED',
@@ -571,75 +637,69 @@ async function verifyNationalId({
          ?4,
          ?5,
          ?6
-       WHERE changes() = 1`
+       )`
     ).bind(
       administratorId,
       userId,
       JSON.stringify({
-        verificationStatus: identity.verification_status
+        verificationStatus: "PENDING"
       }),
       JSON.stringify({
         verificationStatus: "VERIFIED",
         verificationMethod: "ADMIN_MANUAL",
         verificationEvidenceMethod: verificationMethod,
         verifiedBy: administratorId,
-        verifiedAt: now
+        verifiedAt
       }),
       reason,
-      now
-    ),
+      verifiedAt
+    ).run();
 
-    db.prepare(
-      `UPDATE user_registration_reviews
-       SET
-         registration_status = 'PENDING_REVIEW',
-         updated_at = ?1
-       WHERE user_id = ?2
-         AND registration_method = 'METHOD_B'
-         AND registration_status = 'AWAITING_ADMIN_VERIFICATION'
-         AND draft_expired_at IS NULL
-         AND EXISTS (
-           SELECT 1
-           FROM user_auth_identities i
-           INNER JOIN user_registration_identity_details d
-             ON d.user_id = i.user_id
-            AND d.identity_type = 'NATIONAL_ID'
-            AND d.identity_scope = i.identity_scope
-            AND d.identity_hash = i.identity_hash
-            AND d.identity_status = 'VERIFIED'
-           WHERE i.user_id = ?2
-             AND i.identity_type = 'NATIONAL_ID'
-             AND i.verification_status = 'VERIFIED'
-             AND i.verification_method = 'ADMIN_MANUAL'
-             AND i.verified_by = ?3
-             AND i.verified_at = ?1
-             AND i.expires_at IS NULL
-         )`
-    ).bind(
-      now,
-      userId,
-      administratorId
-    )
-  ]);
-
-  const identityChanges =
-    results?.[0]?.meta?.changes ?? 0;
-
-  const reviewChanges =
-    results?.[2]?.meta?.changes ?? 0;
-
-  if (identityChanges !== 1 && reviewChanges !== 1) {
-    throw httpError(
-      "National ID verification could not be completed. Refresh the registration and check its current status.",
-      409
-    );
+    if ((audit?.meta?.changes ?? 0) !== 1) {
+      throw new Error(
+        "National ID verification audit could not be recorded."
+      );
+    }
   }
 
-  if (reviewChanges !== 1) {
-    throw httpError(
-      "National ID verification was recorded, but the registration could not move to review. Refresh and retry the review transition.",
-      409
-    );
+  // The database trigger in migration 0027 validates:
+  // - the identity and durable detail are VERIFIED
+  // - the verifier has an Admin role
+  // - the verifier has the correct country assignment,
+  //   or is a Super Admin.
+  const reviewUpdate = await db.prepare(
+    `UPDATE user_registration_reviews
+     SET
+       registration_status = 'PENDING_REVIEW',
+       updated_at = ?1
+     WHERE user_id = ?2
+       AND registration_method = 'METHOD_B'
+       AND registration_status = 'AWAITING_ADMIN_VERIFICATION'
+       AND draft_expired_at IS NULL`
+  ).bind(
+    new Date().toISOString(),
+    userId
+  ).run();
+
+  let finalStatus = "PENDING_REVIEW";
+
+  if ((reviewUpdate?.meta?.changes ?? 0) !== 1) {
+    const current = await db.prepare(
+      `SELECT registration_status
+       FROM user_registration_reviews
+       WHERE user_id = ?1
+         AND registration_method = 'METHOD_B'
+       LIMIT 1`
+    ).bind(userId).first();
+
+    if (current?.registration_status !== "PENDING_REVIEW") {
+      throw httpError(
+        "Identity verification is recorded, but the registration has not moved to review. Refresh and retry.",
+        409
+      );
+    }
+
+    finalStatus = current.registration_status;
   }
 
   return json({
@@ -647,12 +707,11 @@ async function verifyNationalId({
     userId,
     identityVerificationStatus: "VERIFIED",
     verificationMethod: "ADMIN_MANUAL",
-    verificationEvidenceMethod: verificationMethod,
-    verifiedBy: administratorId,
-    verifiedAt: now,
-    registrationStatus: "PENDING_REVIEW",
+    verifiedBy: identity.verified_by,
+    verifiedAt,
+    registrationStatus: finalStatus,
     accountStatus: "DISABLED",
-    message: "National ID verified. Registration is now awaiting a separate approval decision."
+    message: "National ID verified. Registration is awaiting a separate approval decision."
   });
 }
 
@@ -663,7 +722,10 @@ export async function handleAdminMethodBRegistrationRequest(
 ) {
   const basePath = "/admin/method-b/registrations";
 
-  if (!url.pathname.startsWith(basePath)) {
+  if (
+    url.pathname !== basePath &&
+    !url.pathname.startsWith(`${basePath}/`)
+  ) {
     return null;
   }
 
@@ -725,7 +787,6 @@ export async function handleAdminMethodBRegistrationRequest(
       }
 
       const body = await readJson(request);
-      const reason = validateReason(body);
 
       return await revealNationalId({
         db: env.DB,
@@ -733,7 +794,7 @@ export async function handleAdminMethodBRegistrationRequest(
         userId,
         scope,
         administratorId: session.userId,
-        reason
+        reason: validateReason(body)
       });
     }
 
@@ -752,14 +813,13 @@ export async function handleAdminMethodBRegistrationRequest(
       }
 
       const body = await readJson(request);
-      const reason = validateReason(body);
 
       return await verifyNationalId({
         db: env.DB,
         userId,
         scope,
         administratorId: administrator.userId,
-        reason,
+        reason: validateReason(body),
         verificationMethod: body.verificationMethod
       });
     }
