@@ -1,7 +1,7 @@
 
 import {
   IDEMPOTENCY_HOURS
-} from "./shared.js";
+} from "./shared/shared.js";
 
 export async function findIdempotencyRecord(
   db,
@@ -60,7 +60,7 @@ export async function removeExpiredIdempotencyRecord({
   keyHash,
   nowIso = new Date().toISOString()
 }) {
-  await db.prepare(
+  return db.prepare(
     `DELETE FROM registration_start_idempotency
      WHERE idempotency_key_hash = ?1
        AND expires_at <= ?2`
