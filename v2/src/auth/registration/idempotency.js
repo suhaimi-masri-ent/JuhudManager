@@ -10,14 +10,13 @@ export async function findIdempotencyRecord({
   return db.prepare(
     `SELECT
        idempotency_id,
-       key_hash,
-       request_fingerprint,
+       idempotency_key_hash,
+       request_fingerprint_hash,
        user_id,
-       response_json,
-       expires_at,
-       created_at
+       created_at,
+       expires_at
      FROM registration_start_idempotency
-     WHERE key_hash = ?1
+     WHERE idempotency_key_hash = ?1
        AND expires_at > ?2
      LIMIT 1`
   ).bind(
@@ -30,41 +29,41 @@ export async function storeIdempotencyRecord({
   db,
   keyHash,
   requestFingerprint,
-  userId,
-  response
+  userId
 }) {
   const now = new Date();
   const nowIso = now.toISOString();
+
   const expiresAt = new Date(
     now.getTime() + IDEMPOTENCY_HOURS * 3600 * 1000
   ).toISOString();
 
+  const idempotencyId = crypto.randomUUID();
+
   await db.prepare(
     `INSERT INTO registration_start_idempotency (
        idempotency_id,
-       key_hash,
-       request_fingerprint,
+       idempotency_key_hash,
+       request_fingerprint_hash,
        user_id,
-       response_json,
        created_at,
        expires_at
      )
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
   ).bind(
-    crypto.randomUUID(),
+    idempotencyId,
     keyHash,
     requestFingerprint,
     userId,
-    JSON.stringify(response),
     nowIso,
     expiresAt
   ).run();
 
   return {
-    keyHash,
-    requestFingerprint,
+    idempotencyId,
+    idempotencyKeyHash: keyHash,
+    requestFingerprintHash: requestFingerprint,
     userId,
-    response,
     createdAt: nowIso,
     expiresAt
   };
@@ -77,7 +76,7 @@ export async function removeExpiredIdempotencyRecord({
 }) {
   await db.prepare(
     `DELETE FROM registration_start_idempotency
-     WHERE key_hash = ?1
+     WHERE idempotency_key_hash = ?1
        AND expires_at <= ?2`
   ).bind(keyHash, nowIso).run();
 }
