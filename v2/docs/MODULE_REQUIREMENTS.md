@@ -1911,7 +1911,7 @@ Requirements become implementation-ready when their dependencies, decisions, per
 
 **Document:** JuhudManager V2 — Consolidated Module Requirements  
 **Document ID:** JMV2-MOD-001  
-**Version:** 1.2  
+**Version:** 1.3  
 **Status:** Consolidated Working Baseline — For Review  
 **Repository Path:** `v2/docs/MODULE_REQUIREMENTS.md`
 
