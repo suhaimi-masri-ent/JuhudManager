@@ -22,8 +22,9 @@ concurrency:
 
 jobs:
   migrate:
-    name: Apply V2 Production D1 Migrations
+    name: Safely Apply V2 Production D1 Migrations
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -44,37 +45,245 @@ jobs:
           cache: npm
           cache-dependency-path: v2/package-lock.json
 
-      - name: Verify migration files and lockfile
+      - name: Verify production database configuration
         shell: bash
         run: |
           set -euo pipefail
 
-          test -f package-lock.json
+          CONFIG="wrangler.jsonc"
 
-          for migration in \
-            0024 \
-            0025 \
-            0026 \
-            0027 \
-            0028 \
-            0029 \
-            0030 \
-            0031 \
-            0032
-          do
-            count=$(find migrations -maxdepth 1 \
-              -type f -name "${migration}_*.sql" | wc -l)
+          test -f "$CONFIG"
 
-            if [ "$count" -ne 1 ]; then
-              echo "::error::Expected exactly one migration file for ${migration}"
+          grep -Fq '"database_name": "juhudmanager-v2-db"' "$CONFIG"
+          grep -Fq '"database_id": "4a4e736b-83ee-4889-bfbb-7fe189f92b5f"' "$CONFIG"
+          grep -Fq '"migrations_dir": "migrations"' "$CONFIG"
+
+          echo "PASS: Correct JuhudManager V2 production database."
+          echo "PASS: Correct migration directory."
+
+      - name: Verify migration files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -t FILES < <(
+            find migrations -maxdepth 1 \
+              -type f -name '*.sql' | sort
+          )
+
+          if [ "${#FILES[@]}" -ne 32 ]; then
+            echo "::error::Expected exactly 32 migration files."
+            exit 1
+          fi
+
+          for i in "${!FILES[@]}"; do
+            expected=$(printf "%04d" "$((i + 1))")
+            actual=$(basename "${FILES[$i]}")
+
+            if [[ "$actual" != "${expected}_"* ]]; then
+              echo "::error::Migration sequence error at $actual"
               exit 1
             fi
           done
 
-          echo "Migration files 0024-0032 found."
+          echo "PASS: Migration sequence 0001-0032."
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+
+      - name: Run application tests
+        run: npm test
+
+      - name: Run isolated migration tests
+        run: node scripts/verify-migrations.mjs
+
+      - name: Check Production D1 migration safety
+        id: preflight
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          EXPECTED_MIGRATIONS="$(
+            find migrations -maxdepth 1 \
+              -type f -name '*.sql' \
+              -printf '%f\n' | sort
+          )"
+
+          export EXPECTED_MIGRATIONS
+
+          node --input-type=module <<'NODE'
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const databaseId = "4a4e736b-83ee-4889-bfbb-7fe189f92b5f";
+
+          if (!accountId || !token) {
+            throw new Error("Cloudflare credentials are missing.");
+          }
+
+          const expected = process.env.EXPECTED_MIGRATIONS
+            .split("\n")
+            .filter(Boolean);
+
+          if (expected.length !== 32) {
+            throw new Error("Expected migration list is incomplete.");
+          }
+
+          const endpoint =
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}` +
+            `/d1/database/${databaseId}/query`;
+
+          async function query(sql) {
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ sql })
+            });
+
+            const payload = await response.json();
+
+            if (!response.ok || payload.success !== true) {
+              throw new Error(
+                `Cloudflare D1 query failed: ${JSON.stringify(payload.errors ?? payload)}`
+              );
+            }
+
+            const result = payload.result?.[0];
+
+            if (!result || result.success === false) {
+              throw new Error(
+                `D1 query did not succeed: ${JSON.stringify(result)}`
+              );
+            }
+
+            return result.results ?? [];
+          }
+
+          const ledger = await query(
+            "SELECT name FROM d1_migrations ORDER BY name"
+          );
+
+          const applied = ledger.map(row => row.name);
+
+          if (applied.length < 23 || applied.length > 32) {
+            throw new Error(
+              `Unexpected Production migration count: ${applied.length}. ` +
+              "Expected a valid state between 0023 and 0032."
+            );
+          }
+
+          for (let i = 0; i < applied.length; i++) {
+            if (applied[i] !== expected[i]) {
+              throw new Error(
+                `Unexpected migration ledger at position ${i + 1}. ` +
+                `Expected ${expected[i]}, found ${applied[i]}.`
+              );
+            }
+          }
+
+          if (applied[22] !== "0023_profile_personal_information.sql") {
+            throw new Error(
+              "Production migration 0023 does not match the expected migration."
+            );
+          }
+
+          console.log(`PASS: Production ledger has ${applied.length} valid migrations.`);
+          console.log(`Latest applied: ${applied.at(-1)}`);
+
+          const invalidRows = await query(`
+            SELECT COUNT(*) AS invalid_count
+            FROM user_registration_reviews r
+            LEFT JOIN users u
+              ON u.user_id = r.user_id
+            LEFT JOIN users reviewer
+              ON reviewer.user_id = r.reviewed_by
+            WHERE
+              u.user_id IS NULL
+              OR (
+                r.reviewed_by IS NOT NULL
+                AND reviewer.user_id IS NULL
+              )
+              OR r.registration_status NOT IN (
+                'AWAITING_EMAIL_VERIFICATION',
+                'PENDING_REVIEW',
+                'APPROVED',
+                'REJECTED',
+                'CANCELLED'
+              )
+              OR (
+                r.registration_status IN (
+                  'APPROVED',
+                  'REJECTED',
+                  'CANCELLED'
+                )
+                AND (
+                  r.reviewed_by IS NULL
+                  OR r.reviewed_at IS NULL
+                )
+              )
+              OR (
+                r.registration_status IN (
+                  'AWAITING_EMAIL_VERIFICATION',
+                  'PENDING_REVIEW'
+                )
+                AND (
+                  r.reviewed_by IS NOT NULL
+                  OR r.reviewed_at IS NOT NULL
+                )
+              )
+              OR (
+                r.registration_status = 'REJECTED'
+                AND (
+                  r.rejection_reason IS NULL
+                  OR length(trim(r.rejection_reason)) = 0
+                )
+              )
+              OR (
+                r.registration_status <> 'REJECTED'
+                AND r.rejection_reason IS NOT NULL
+              )
+              OR (
+                r.registration_status = 'CANCELLED'
+                AND (
+                  r.cancellation_reason IS NULL
+                  OR length(trim(r.cancellation_reason)) = 0
+                )
+              )
+              OR (
+                r.registration_status <> 'CANCELLED'
+                AND r.cancellation_reason IS NOT NULL
+              )
+              OR (
+                r.admin_assisted_recovery_method IS NOT NULL
+                AND r.admin_assisted_recovery_method NOT IN (
+                  'ORIGINAL_DOCUMENT_CHECK',
+                  'DIRECT_CONTACT',
+                  'OTHER'
+                )
+              )
+          `);
+
+          const invalidCount = Number(invalidRows[0]?.invalid_count);
+
+          if (!Number.isFinite(invalidCount) || invalidCount !== 0) {
+            throw new Error(
+              `Production registration preflight failed. Invalid records: ${invalidCount}`
+            );
+          }
+
+          console.log("PASS: Existing registration records satisfy migration 0027 constraints.");
+
+          console.log(
+            applied.length === 32
+              ? "ALREADY_COMPLETE=true"
+              : "ALREADY_COMPLETE=false"
+          );
+          NODE
 
       - name: Show remote migration status
         env:
@@ -88,14 +297,156 @@ jobs:
             --remote \
             --config wrangler.jsonc
 
-      - name: Apply remote D1 migrations
+      - name: Apply remaining Production migrations
+        if: steps.preflight.outcome == 'success'
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
 
+          EXPECTED_MIGRATIONS="$(
+            find migrations -maxdepth 1 \
+              -type f -name '*.sql' \
+              -printf '%f\n' | sort
+          )"
+
+          export EXPECTED_MIGRATIONS
+
+          node --input-type=module <<'NODE'
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const databaseId = "4a4e736b-83ee-4889-bfbb-7fe189f92b5f";
+
+          const expected = process.env.EXPECTED_MIGRATIONS
+            .split("\n")
+            .filter(Boolean);
+
+          const endpoint =
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}` +
+            `/d1/database/${databaseId}/query`;
+
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              sql: "SELECT name FROM d1_migrations ORDER BY name"
+            })
+          });
+
+          const payload = await response.json();
+
+          if (!response.ok || payload.success !== true) {
+            throw new Error("Unable to recheck Production migration ledger.");
+          }
+
+          const applied = (payload.result?.[0]?.results ?? [])
+            .map(row => row.name);
+
+          if (applied.length === 32) {
+            console.log("All migrations are already applied. Nothing to do.");
+            process.exit(0);
+          }
+
+          if (applied.length < 23 || applied.length > 31) {
+            throw new Error("Unexpected migration state. Aborting.");
+          }
+
+          for (let i = 0; i < applied.length; i++) {
+            if (applied[i] !== expected[i]) {
+              throw new Error("Migration ledger changed unexpectedly. Aborting.");
+            }
+          }
+
+          console.log(
+            `Production currently has ${applied.length} valid migrations.`
+          );
+          console.log("Proceeding with remaining migrations.");
+          NODE
+
           npx wrangler d1 migrations apply \
+            juhudmanager-v2-db \
+            --remote \
+            --config wrangler.jsonc
+
+      - name: Verify final Production migration ledger
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          EXPECTED_MIGRATIONS="$(
+            find migrations -maxdepth 1 \
+              -type f -name '*.sql' \
+              -printf '%f\n' | sort
+          )"
+
+          export EXPECTED_MIGRATIONS
+
+          node --input-type=module <<'NODE'
+          const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          const databaseId = "4a4e736b-83ee-4889-bfbb-7fe189f92b5f";
+
+          const expected = process.env.EXPECTED_MIGRATIONS
+            .split("\n")
+            .filter(Boolean);
+
+          const endpoint =
+            `https://api.cloudflare.com/client/v4/accounts/${accountId}` +
+            `/d1/database/${databaseId}/query`;
+
+          const response = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              sql: "SELECT name FROM d1_migrations ORDER BY name"
+            })
+          });
+
+          const payload = await response.json();
+
+          if (!response.ok || payload.success !== true) {
+            throw new Error("Unable to verify final Production migration ledger.");
+          }
+
+          const applied = (payload.result?.[0]?.results ?? [])
+            .map(row => row.name);
+
+          if (applied.length !== 32) {
+            throw new Error(
+              `Expected 32 applied migrations, found ${applied.length}.`
+            );
+          }
+
+          for (let i = 0; i < 32; i++) {
+            if (applied[i] !== expected[i]) {
+              throw new Error(
+                `Final ledger mismatch at ${expected[i]}.`
+              );
+            }
+          }
+
+          console.log("SUCCESS: Production migration ledger 0001-0032 verified.");
+          NODE
+
+      - name: Show final remote migration status
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          npx wrangler d1 migrations list \
             juhudmanager-v2-db \
             --remote \
             --config wrangler.jsonc
