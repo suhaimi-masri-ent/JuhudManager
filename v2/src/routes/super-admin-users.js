@@ -142,6 +142,7 @@ async function listUsers({ db, url }) {
   if (![
     "ALL",
     "AWAITING_EMAIL_VERIFICATION",
+    "AWAITING_ADMIN_VERIFICATION",
     "PENDING_REVIEW",
     "APPROVED",
     "REJECTED",
