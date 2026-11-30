@@ -292,9 +292,10 @@ try {
     WHERE user_id = ?
   `).run(BOOTSTRAP_USER.userId);
 
-  // Create the protected Super Admin registration review.
+  // Create registration reviews for protected accounts.
+  insertReview.run(BOOTSTRAP_USER.userId);
   insertReview.run(protectedSuperAdminId);
-
+  
   // Create the ordinary test users.
   for (const userId of [
     activeSessionUserId,
