@@ -362,9 +362,9 @@ class MockD1 {
   }
 
   async batch(statements) {
-    // Inline draft-expiry processing contains eight statements.
+    // Inline draft-expiry processing contains ten statements.
     // Its side effects are tested separately in registration-lifecycle.test.js.
-    if (statements.length === 8) {
+    if (statements.length === 10) {
       return statements.map(() => ({
         meta: { changes: 0 }
       }));
