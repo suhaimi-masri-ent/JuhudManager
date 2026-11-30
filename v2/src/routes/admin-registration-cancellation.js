@@ -634,11 +634,11 @@ async function cancelRegistration({
   const sessionRevokeIndex = reviewIndex - 1;
 
   const methodBCredentialIndex = isMethodB
-    ? 6
+    ? 4
     : null;
 
   const identityIndex = isMethodB
-    ? 5
+    ? 3
     : 5;
 
   return {
