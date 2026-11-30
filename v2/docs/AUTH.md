@@ -192,34 +192,23 @@ Keperluan:
 
 Method A tidak boleh mewajibkan pengguna mempunyai nombor telefon atau WhatsApp.
 
-### 4.2 Method B — Registration without Verified Email
+### 4.2 Method B — Password and Account Activation
 
-Method B disediakan untuk individu yang tidak mempunyai email yang boleh digunakan atau disahkan.
-
-Method B boleh digunakan oleh:
-
-- Individu yang tidak mempunyai email dan nombor telefon;
-- Individu yang mempunyai nombor telefon tetapi tiada email;
-- Individu yang tidak boleh menggunakan email untuk pengesahan.
-
-Nombor telefon atau WhatsApp bukan syarat untuk memulakan Method B.
-
-Email dan nombor telefon boleh ditambah kemudian secara pilihan.
-
-Keperluan:
-
-1. Pengguna boleh memulakan pendaftaran menggunakan National ID.
-2. Pengguna tidak diwajibkan mempunyai email.
-3. Pengguna tidak diwajibkan mempunyai WhatsApp.
-4. National ID mesti dikenal pasti bersama negara pengeluar.
-5. National ID mesti melalui pengesahan identiti manual.
+1. Pengguna tidak perlu menetapkan password kekal semasa menghantar permohonan awal.
+2. Permohonan mesti melalui identity verification dan registration approval.
+3. Selepas permohonan diluluskan, sistem mewujudkan akaun pengguna.
+4. Sistem menyediakan one-time activation code melalui kaedah serahan yang diluluskan.
+5. Pengguna menggunakan activation code untuk memulakan proses pengaktifan akaun.
 6. Pengguna menetapkan password sendiri melalui proses yang selamat.
-7. Admin tidak boleh melihat atau mengetahui password pengguna.
-8. Permohonan mesti melalui proses semakan dan kelulusan.
-9. Pengguna tidak menerima akses operasi penuh sebelum kelulusan yang diperlukan.
-10. Pengguna boleh menggunakan akaun tanpa menambah email atau nombor telefon.
-11. Pengguna boleh menambah email atau nombor telefon kemudian secara pilihan.
-12. Penambahan identiti baharu mesti melalui proses pengesahan yang sesuai.
+7. Admin tidak boleh melihat atau menetapkan password kekal pengguna.
+8. Selepas pengaktifan berjaya, akaun bermula dengan:
+   - Account Status: `ACTIVE`
+   - Access Level: `LIMITED`
+9. Role dan akses operasi ditentukan melalui proses semakan serta assignment berasingan oleh Admin yang mempunyai kuasa.
+10. Pengaktifan akaun tidak memberikan akses operasi penuh secara automatik.
+
+Butiran keselamatan, expiry, penggunaan semula dan pengeluaran semula activation code mesti mengikuti keputusan dan spesifikasi khusus yang diluluskan.
+
 
 ### 4.3 Method A and Method B Selection
 
@@ -296,6 +285,21 @@ Remote verification requirements:
 8. Tiada automated facial recognition dijadikan bukti tunggal pengesahan.
 9. Rakaman video tidak disimpan secara automatik tanpa dasar penyimpanan yang diluluskan.
 
+
+Additional Video Evidence Governance:
+
+1. Keperluan video ditentukan oleh pegawai pengesahan berdasarkan keadaan kes.
+2. Penggunaan video tertakluk kepada kelulusan Admin yang mempunyai kuasa.
+3. Pegawai mesti merekodkan sebab video diperlukan.
+4. Pemohon mesti dimaklumkan tentang tujuan penggunaan video.
+5. Video langsung dan video yang dihantar boleh digunakan.
+6. Video tidak wajib bagi semua permohonan Method B.
+7. Jika pemohon tidak dapat menyediakan video, Admin boleh mempertimbangkan kaedah pengesahan alternatif.
+8. Video tidak boleh menghasilkan approval secara automatik.
+9. Keputusan akhir tetap tertakluk kepada semakan manusia dan kuasa kelulusan yang sah.
+10. Pengumpulan, penyimpanan, akses dan pemadaman video mesti mengikut polisi perlindungan data dan retention yang diluluskan.
+
+
 ### 5.2 Authorized Verification Officers
 
 Pihak yang dibenarkan mengendalikan pengesahan Method B:
@@ -338,25 +342,45 @@ Jika pengesahan identiti gagal:
 - Sebab kegagalan direkodkan;
 - Pengguna boleh melalui proses semakan semula jika dibenarkan.
 
-### 5.4 Password Establishment for Method B
 
-Password mesti ditetapkan sendiri oleh pengguna.
+### 5.4 Method B — Account Activation and Password Establishment
+
+**Status: APPROVED POLICY — SECURITY DETAILS PENDING**
+
+Method B menggunakan proses pengaktifan akaun selepas identity verification dan registration approval.
+
+Urutan wajib:
+
+1. Pemohon melengkapkan proses identity verification.
+2. Verifier merekodkan keputusan pengesahan.
+3. Admin yang mempunyai kuasa membuat registration approval.
+4. Selepas kelulusan, sistem mewujudkan akaun pengguna.
+5. Sistem mengeluarkan one-time activation code.
+6. Activation code diserahkan melalui kaedah yang diluluskan.
+7. Pengguna menggunakan code tersebut untuk membuktikan kelayakan pengaktifan.
+8. Pengguna menetapkan password sendiri secara peribadi.
+9. Sistem menyimpan password hash.
+10. Sistem mengaktifkan akaun sebagai `ACTIVE + LIMITED`.
+11. Role dan access assignment diproses secara berasingan.
 
 Admin tidak boleh:
 
 - Menetapkan password kekal pengguna;
-- Melihat password;
+- Melihat password yang ditaip pengguna;
 - Menyimpan password plaintext;
-- Menghantar password melalui mesej;
-- Menggunakan password Admin sebagai password pengguna.
+- Menghantar password pengguna melalui mesej;
+- Menggunakan credential Admin untuk mengaktifkan akaun pengguna.
 
-Untuk pengesahan bersemuka, pengguna menetapkan password melalui skrin atau peranti yang tidak membenarkan Admin melihat input tersebut.
+Jika pengesahan dilakukan secara bersemuka, pengguna mesti menetapkan password tanpa Admin melihat input tersebut.
 
-Untuk pengesahan jarak jauh, proses pengaktifan credential mesti memastikan bahawa pengguna yang menetapkan password ialah pemohon yang identitinya telah disahkan.
+Jika pengesahan dilakukan secara jarak jauh, sistem mesti menyediakan proses susulan yang selamat untuk menyerahkan activation code dan membolehkan pengguna menetapkan password.
 
-Jika bukti dihantar secara asynchronous dan pengguna tidak mempunyai email atau telefon, sistem mesti menyediakan sesi susulan yang selamat untuk menyelesaikan penetapan credential.
+Penghantaran gambar, video atau dokumen tidak boleh mengaktifkan akaun secara automatik.
 
-Penghantaran gambar atau video semata-mata tidak boleh memberikan akses akaun secara automatik.
+Activation code bukan password dan bukan bukti kelulusan pendaftaran dengan sendirinya.
+
+Keselamatan activation code, termasuk expiry, percubaan maksimum, penggunaan sekali sahaja, revocation dan reissue, mesti diselaraskan dengan `OPEN_DECISIONS_REGISTER.md`.
+
 
 ### 5.5 Method B Notifications
 
@@ -370,80 +394,75 @@ Sistem tidak boleh menganggap email atau SMS sebagai satu-satunya saluran untuk 
 
 ---
 
+
 ## 6. Registration Status
 
-Registration status berbeza daripada account status dan access level.
+Registration status, account status, access level dan role ialah konsep berasingan.
 
-Contoh status yang perlu diselaraskan dengan schema:
+Status pendaftaran yang digunakan dalam polisi termasuk:
 
 - `AWAITING_EMAIL_VERIFICATION`
-- `PENDING_REVIEW`
+- `UNDER_REVIEW`
 - `APPROVED`
 - `REJECTED`
 - `EXPIRED`
 - `CANCELLED`
 
-Nama dan peralihan status sebenar mesti mengikuti schema dan lifecycle yang diluluskan.
+Nama status akhir mesti disahkan terhadap database schema, backend dan migration sebelum sebarang perubahan teknikal dibuat.
 
 Peraturan:
 
-- EXPIRED bermaksud tempoh pendaftaran tamat.
-- CANCELLED bermaksud pendaftaran dibatalkan melalui proses dibenarkan.
-- REJECTED bermaksud permohonan tidak diluluskan selepas semakan.
-- APPROVED bermaksud proses kelulusan berkaitan selesai.
-- Status pendaftaran tidak boleh disamakan dengan ACTIVE, DISABLED atau SUSPENDED.
+- `AWAITING_EMAIL_VERIFICATION` bermaksud email Method A masih menunggu pengesahan.
+- `UNDER_REVIEW` bermaksud permohonan sedang menunggu semakan atau keputusan yang diperlukan.
+- `APPROVED` bermaksud proses kelulusan pendaftaran telah selesai.
+- `REJECTED` bermaksud permohonan tidak diluluskan.
+- `EXPIRED` bermaksud tempoh pendaftaran telah tamat.
+- `CANCELLED` bermaksud pendaftaran dibatalkan melalui proses yang dibenarkan.
 
-Keputusan Admin mesti merekodkan:
+Bagi Method B:
 
-- Admin atau officer ID;
-- Masa keputusan;
-- Keputusan;
-- Sebab;
-- Kaedah pengesahan;
-- Rujukan bukti;
-- Audit event.
+1. Identity verification mesti selesai sebelum registration approval.
+2. Registration approval mesti selesai sebelum akaun diwujudkan.
+3. Selepas akaun diwujudkan, pengguna melengkapkan activation code dan password establishment.
+4. Selepas pengaktifan berjaya, akaun bermula sebagai `ACTIVE + LIMITED`.
+5. Role dan access assignment berlaku secara berasingan.
+
+Method A activation sequence kekal tertakluk kepada ODR-017.
+
+Registration status tidak boleh disamakan dengan `ACTIVE`, `DISABLED` atau `SUSPENDED`.
+
+Perubahan status mesti direkodkan dalam audit trail.
 
 ---
 
-## 7. Access Before Approval
 
-Pengguna yang belum mendapat kelulusan penuh boleh diberikan LIMITED jika memenuhi syarat keselamatan dan pendaftaran.
+## 7. Access Before and After Registration Approval
 
-LIMITED bukan role.
+LIMITED bukan role. Ia ialah access level yang menghadkan fungsi pengguna.
 
-LIMITED hanya membenarkan pengguna:
+Bagi Method B:
 
-- Melihat profil asas sendiri;
-- Mengemas kini medan profil asas sendiri yang dibenarkan.
+- Selepas identity verification dan registration approval selesai, akaun diwujudkan.
+- Pengguna menyelesaikan activation code dan menetapkan password sendiri.
+- Selepas pengaktifan berjaya, akaun bermula sebagai `ACTIVE + LIMITED`.
+- Admin kemudiannya membuat role dan access assignment mengikut authorization dan skop organisasi.
 
-Medan yang dibenarkan:
+`ACTIVE + LIMITED` tidak bermaksud pengguna telah mendapat FULL access.
+
+Bagi pengguna yang mempunyai registration status `UNDER_REVIEW` dan access level `LIMITED`, pengguna yang layak boleh mengemas kini empat medan profil berikut sementara menunggu semakan:
 
 - Date of Birth;
 - Gender;
 - Marital Status;
 - Employment Status.
 
-LIMITED tidak membenarkan:
+Pengguna LIMITED tidak boleh mengakses modul operasi, fungsi pentadbiran atau data pengguna lain.
 
-- Melihat atau mengubah profil pengguna lain;
-- Mengubah National ID secara sendiri;
-- Mengubah email atau nombor telefon di luar workflow pengesahan;
-- Mengakses Jemaah;
-- Mengakses Takaza;
-- Mengakses Rekod Amal;
-- Mengakses modul operasi;
-- Melaksanakan fungsi Admin;
-- Mengubah role;
-- Mengubah access level;
-- Memintas proses semakan atau kelulusan.
+Backend/API mesti menguatkuasakan sekatan yang sama seperti frontend.
 
-Backend/API mesti menguatkuasakan semua sekatan ini.
+Akaun `DISABLED` atau `SUSPENDED` tidak boleh login melalui LIMITED.
 
-Menyembunyikan menu atau butang pada frontend sahaja tidak mencukupi.
-
-Akaun DISABLED atau SUSPENDED tidak boleh mendapat akses melalui LIMITED.
-
-Butiran penuh dirujuk kepada `UAC_MATRIX.md`.
+Method A activation sequence mesti mengikuti keputusan ODR-017 dan tidak boleh dianggap sama dengan Method B tanpa kelulusan.
 
 ---
 
