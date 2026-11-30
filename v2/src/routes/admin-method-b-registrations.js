@@ -588,24 +588,28 @@ async function verifyNationalId({
        SELECT
          lower(hex(randomblob(16))),
          ?1,
-         'METHOD_B_NATIONAL_ID_VERIFIED',
+         CASE
+           WHEN changes() = 1
+             AND EXISTS (
+               SELECT 1
+               FROM user_auth_identities i
+               WHERE i.identity_id = ?7
+                 AND i.user_id = ?2
+                 AND i.verification_status = 'VERIFIED'
+                 AND i.verification_method = 'ADMIN_MANUAL'
+                 AND i.verified_by = ?1
+                 AND i.verified_at = ?6
+                 AND i.expires_at IS NULL
+             )
+           THEN 'METHOD_B_NATIONAL_ID_VERIFIED'
+           ELSE NULL
+         END,
          'USER_REGISTRATION',
          ?2,
          ?3,
          ?4,
          ?5,
-         ?6
-       WHERE EXISTS (
-         SELECT 1
-         FROM user_auth_identities i
-         WHERE i.identity_id = ?7
-           AND i.user_id = ?2
-           AND i.verification_status = 'VERIFIED'
-           AND i.verification_method = 'ADMIN_MANUAL'
-           AND i.verified_by = ?1
-           AND i.verified_at = ?6
-           AND i.expires_at IS NULL
-       )`
+         ?6`
     ).bind(
       administratorId,
       userId,
@@ -623,7 +627,7 @@ async function verifyNationalId({
       verifiedAt,
       identity.identity_id
     );
-
+    
     // D1 batch is transactional. If the audit insert fails,
     // the identity update and migration 0028 sync are rolled back.
     const batchResults = await db.batch([
