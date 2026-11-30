@@ -691,6 +691,24 @@ Additional country-specific Syukbah may be established subject to an approval pr
 - Admin Syukbah automatically becomes Moderator in the discussion space of their own Syukbah.
 - Admin Syukbah may appoint or remove moderators.
 
+**Admin Syukbah Eligibility and TAFAKUT**
+
+The eligibility requirements for appointment as Admin Syukbah remain OPEN under ODR-012.
+
+The following matters require a separate confirmed decision:
+
+- Required Ahbab status.
+- Required experience or KAWAIF qualifications.
+- TAFAKUT type and round requirements.
+- Appointment authority.
+- Additional organizational approval.
+- Appointment duration and renewal conditions.
+- Additional qualifications for specific Syukbah categories.
+
+The TAFAKUT process defined in Section 7 is the established process for the applicable Takaza assessment context. It must not automatically be assumed to apply to Admin Syukbah appointments.
+
+No specific TAFAKUT type, assessor count, assessment round or approval procedure for Admin Syukbah may be inferred until ODR-012 is resolved.
+
 ### 5.3 Moderator Permissions
 
 Moderator may:
@@ -1359,20 +1377,45 @@ It must not be conflated with:
 
 ## 18. Related Documents
 
-- `OPEN_DECISIONS_REGISTER.md`
-- `MODULE_REQUIREMENTS.md`
-- `AUTH.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `UAC_MATRIX.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `V2_IMPLEMENTATION_STATUS.md`
-- `V2_DESIGN_CHECKPOINT.md`
-- `REPOSITORY_DISPOSITION.md`
-- `docs/SYSTEM_REALIGNMENT_DESIGN.md`
+### Governance and Decision Records
 
+- `MASTER_DECISION_REGISTER.md`
+- `OPEN_DECISIONS_REGISTER.md`
+- `REPOSITORY_DISPOSITION.md`
+
+### Authentication, Registration and Authorization
+
+- `AUTH.md`
+- `UAC_MATRIX.md`
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
+
+### Module Specifications
+
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `MODULE_REQUIREMENTS.md`
+
+### Supporting Specifications
+
+- `AUDIT_NOTIFICATION_SPEC_V2.md`
+- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+
+### Implementation and Quality Assurance
+
+- `V2_IMPLEMENTATION_STATUS.md`
+- `qa/README.md`
+- `qa/ACCEPTANCE-CRITERIA.md`
+- `qa/TEST-PLAN.md`
+- `qa/TEST-CASE-CATALOG.md`
+- `qa/TEST-EXECUTION-LOG.md`
+
+### System-Level Design
+
+- `docs/SYSTEM_REALIGNMENT_DESIGN.md`
+- 
 ---
 
 ## 19. Change Control
