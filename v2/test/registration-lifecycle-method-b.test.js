@@ -42,6 +42,57 @@ class MockStatement {
     const candidates = this.candidates();
     const ids = new Set(candidates.map(row => row.user_id));
 
+    if (this.sql.includes("INSERT INTO auth_events")) {
+      let changes = 0;
+
+      for (const session of this.db.sessions) {
+        if (
+          ids.has(session.user_id) &&
+          session.revoked_at == null
+        ) {
+          const review = this.db.reviews.find(
+            row => row.user_id === session.user_id
+          );
+
+          this.db.events.push({
+            event_id: `event-${this.db.events.length + 1}`,
+            user_id: session.user_id,
+            session_id: session.session_id,
+            event_type: "SESSION_REVOKED",
+            event_status: "SUCCESS",
+            event_details: JSON.stringify({
+              reason: "REGISTRATION_DRAFT_EXPIRED",
+              registrationMethod: "METHOD_B",
+              registrationStatus: review.registration_status,
+              revocationReason: "SECURITY_ACTION"
+            }),
+            created_at: now
+          });
+
+          changes++;
+        }
+      }
+
+      return { meta: { changes } };
+    }
+
+    if (this.sql.includes("UPDATE user_sessions")) {
+      let changes = 0;
+
+      for (const session of this.db.sessions) {
+        if (
+          ids.has(session.user_id) &&
+          session.revoked_at == null
+        ) {
+          session.revoked_at = now;
+          session.revocation_reason = "SECURITY_ACTION";
+          changes++;
+        }
+      }
+
+      return { meta: { changes } };
+    }
+
     if (this.sql.includes("UPDATE user_auth_identities")) {
       let changes = 0;
 
@@ -105,7 +156,6 @@ class MockStatement {
       };
     }
 
-    // Method A/LEGACY operations do not match any Method B records.
     if (
       this.sql.includes("UPDATE auth_otp_requests") ||
       this.sql.includes("UPDATE registration_recovery_otp_requests") ||
@@ -147,6 +197,41 @@ class MockD1 {
         updated_at: null
       }
     ];
+
+    this.sessions = [
+      {
+        session_id: "method-b-due-session-1",
+        user_id: "method-b-due",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "method-b-due-session-2",
+        user_id: "method-b-due",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "method-b-active-session",
+        user_id: "method-b-active",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "method-b-reviewed-session",
+        user_id: "method-b-reviewed",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "method-b-other-user-session",
+        user_id: "other-user",
+        revoked_at: null,
+        revocation_reason: null
+      }
+    ];
+
+    this.events = [];
 
     this.identities = [
       {
@@ -220,6 +305,8 @@ class MockD1 {
   async batch(statements) {
     const snapshot = structuredClone({
       reviews: this.reviews,
+      sessions: this.sessions,
+      events: this.events,
       identities: this.identities,
       credentials: this.credentials,
       durableIdentities: this.durableIdentities,
@@ -241,7 +328,34 @@ class MockD1 {
   }
 }
 
-test("inline expiry expires Method B identity and revokes draft password", async () => {
+function assertMethodBRevocationAudit(db, expectedCount) {
+  assert.equal(db.events.length, expectedCount);
+
+  for (const event of db.events) {
+    assert.equal(event.event_type, "SESSION_REVOKED");
+    assert.equal(event.event_status, "SUCCESS");
+
+    const details = JSON.parse(event.event_details);
+
+    assert.equal(details.reason, "REGISTRATION_DRAFT_EXPIRED");
+    assert.equal(details.registrationMethod, "METHOD_B");
+    assert.equal(
+      details.registrationStatus,
+      "AWAITING_ADMIN_VERIFICATION"
+    );
+    assert.equal(details.revocationReason, "SECURITY_ACTION");
+
+    const session = db.sessions.find(
+      row => row.session_id === event.session_id
+    );
+
+    assert.ok(session);
+    assert.equal(session.revoked_at, NOW);
+    assert.equal(session.revocation_reason, "SECURITY_ACTION");
+  }
+}
+
+test("inline expiry expires Method B identity, revokes password and active sessions", async () => {
   const db = new MockD1();
 
   const result = await expireRegistrationDraftIfDue({
@@ -254,6 +368,8 @@ test("inline expiry expires Method B identity and revokes draft password", async
   assert.equal(result.expiredAt, NOW);
   assert.equal(result.expiredNationalIdIdentities, 1);
   assert.equal(result.revokedPasswordCredentials, 1);
+  assert.equal(result.recordedSessionRevocationEvents, 2);
+  assert.equal(result.revokedSessions, 2);
   assert.equal(result.expiredDrafts, 1);
 
   assert.equal(db.identities[0].verification_status, "EXPIRED");
@@ -264,11 +380,12 @@ test("inline expiry expires Method B identity and revokes draft password", async
 
   assert.equal(db.reviews[0].draft_expired_at, NOW);
 
-  // Durable National ID reservation must not be released by expiry.
   assert.equal(
     db.durableIdentities[0].identity_status,
     "UNVERIFIED"
   );
+
+  assertMethodBRevocationAudit(db, 2);
 });
 
 test("inline expiry preserves active and already-reviewed Method B registrations", async () => {
@@ -297,6 +414,11 @@ test("inline expiry preserves active and already-reviewed Method B registrations
 
   assert.equal(db.credentials[1].revoked_at, null);
   assert.equal(db.credentials[2].revoked_at, null);
+
+  assert.equal(db.sessions[2].revoked_at, null);
+  assert.equal(db.sessions[3].revoked_at, null);
+  assert.equal(db.sessions[4].revoked_at, null);
+  assert.equal(db.events.length, 0);
 });
 
 test("scheduled cleanup expires due Method B drafts and preserves other records", async () => {
@@ -311,6 +433,8 @@ test("scheduled cleanup expires due Method B drafts and preserves other records"
   assert.equal(result.expiredDrafts, 1);
   assert.equal(result.expiredNationalIdIdentities, 1);
   assert.equal(result.revokedPasswordCredentials, 1);
+  assert.equal(result.recordedSessionRevocationEvents, 2);
+  assert.equal(result.revokedSessions, 2);
   assert.equal(result.deletedIdempotencyRecords, 1);
 
   assert.equal(db.reviews[0].draft_expired_at, NOW);
@@ -325,7 +449,16 @@ test("scheduled cleanup expires due Method B drafts and preserves other records"
   assert.equal(db.credentials[1].revoked_at, null);
   assert.equal(db.credentials[2].revoked_at, null);
 
-  assert.equal(db.durableIdentities[0].identity_status, "UNVERIFIED");
+  assert.equal(
+    db.durableIdentities[0].identity_status,
+    "UNVERIFIED"
+  );
+
+  assert.equal(db.sessions[2].revoked_at, null);
+  assert.equal(db.sessions[3].revoked_at, null);
+  assert.equal(db.sessions[4].revoked_at, null);
+
+  assertMethodBRevocationAudit(db, 2);
 
   assert.equal(db.idempotency.length, 1);
   assert.equal(db.idempotency[0].user_id, "active-record");
@@ -350,5 +483,13 @@ test("Method B expiry is idempotent", async () => {
   assert.equal(second.expired, false);
   assert.equal(second.expiredNationalIdIdentities, 0);
   assert.equal(second.revokedPasswordCredentials, 0);
+  assert.equal(second.recordedSessionRevocationEvents, 0);
+  assert.equal(second.revokedSessions, 0);
   assert.equal(second.expiredDrafts, 0);
+
+  assert.equal(db.events.length, 2);
+  assert.equal(
+    db.sessions.filter(row => row.revoked_at === NOW).length,
+    2
+  );
 });
