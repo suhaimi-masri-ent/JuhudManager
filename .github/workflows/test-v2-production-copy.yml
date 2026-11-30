@@ -1,0 +1,268 @@
+
+name: Test V2 Migrations Against Production Copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type TEST-PRODUCTION-COPY to confirm"
+        required: true
+        type: choice
+        options:
+          - NO
+          - TEST-PRODUCTION-COPY
+        default: NO
+
+permissions:
+  contents: read
+
+concurrency:
+  group: juhudmanager-v2-production-copy-test
+  cancel-in-progress: false
+
+jobs:
+  test-production-copy:
+    name: Export and Test Temporary Production Copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'TEST-PRODUCTION-COPY'
+
+    defaults:
+      run:
+        working-directory: v2
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Export production D1 to temporary SQL
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEMP_DIR="$(mktemp -d "$RUNNER_TEMP/jm-prod-copy.XXXXXX")"
+          echo "JM_TEMP_DIR=$TEMP_DIR" >> "$GITHUB_ENV"
+
+          cleanup() {
+            rm -rf "$TEMP_DIR"
+          }
+          trap cleanup EXIT
+
+          npx wrangler d1 export juhudmanager-v2-db \
+            --remote \
+            --output="$TEMP_DIR/production.sql" \
+            --config wrangler.jsonc
+
+          test -s "$TEMP_DIR/production.sql"
+
+          echo "Production export completed."
+          echo "Export file will not be uploaded as an artifact."
+
+      - name: Test migrations against temporary copy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import os
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          temp_dir = Path(os.environ["JM_TEMP_DIR"])
+          export_file = temp_dir / "production.sql"
+          database_file = temp_dir / "production-copy.sqlite"
+
+          migrations_dir = Path("migrations")
+
+          if not export_file.is_file():
+              raise SystemExit("Production export file is missing.")
+
+          connection = sqlite3.connect(database_file)
+          connection.execute("PRAGMA foreign_keys = ON")
+
+          try:
+              connection.executescript(
+                  export_file.read_text(encoding="utf-8")
+              )
+
+              def table_exists(name):
+                  result = connection.execute(
+                      "SELECT 1 FROM sqlite_master "
+                      "WHERE type='table' AND name=?",
+                      (name,)
+                  ).fetchone()
+                  return result is not None
+
+              if not table_exists("d1_migrations"):
+                  raise RuntimeError(
+                      "Migration ledger missing from production export."
+                  )
+
+              latest = connection.execute(
+                  "SELECT name FROM d1_migrations "
+                  "ORDER BY name DESC LIMIT 1"
+              ).fetchone()
+
+              if not latest or latest[0] != "0023_profile_personal_information.sql":
+                  raise RuntimeError(
+                      f"Unexpected production migration baseline: {latest}"
+                  )
+
+              if not table_exists("users"):
+                  raise RuntimeError("Users table missing.")
+
+              if not table_exists("user_registration_reviews"):
+                  raise RuntimeError("Registration review table missing.")
+
+              def foreign_key_errors():
+                  return connection.execute(
+                      "PRAGMA foreign_key_check"
+                  ).fetchall()
+
+              before_fk = foreign_key_errors()
+
+              if before_fk:
+                  raise RuntimeError(
+                      f"Production copy has foreign key violations: {len(before_fk)}"
+                  )
+
+              user_count_before = connection.execute(
+                  "SELECT COUNT(*) FROM users"
+              ).fetchone()[0]
+
+              review_count_before = connection.execute(
+                  "SELECT COUNT(*) FROM user_registration_reviews"
+              ).fetchone()[0]
+
+              review_snapshot_before = connection.execute("""
+                  SELECT
+                    user_id,
+                    registration_status,
+                    reviewed_by,
+                    reviewed_at,
+                    rejection_reason,
+                    cancellation_reason,
+                    created_at,
+                    updated_at,
+                    admin_assisted_recovery_at,
+                    admin_assisted_recovery_by,
+                    admin_assisted_recovery_method,
+                    admin_assisted_recovery_reason
+                  FROM user_registration_reviews
+                  ORDER BY user_id
+              """).fetchall()
+
+              expected = [
+                  "0024",
+                  "0025",
+                  "0026",
+                  "0027",
+                  "0028",
+                  "0029",
+                  "0030",
+                  "0031",
+                  "0032",
+              ]
+
+              for number in expected:
+                  matches = list(
+                      migrations_dir.glob(f"{number}_*.sql")
+                  )
+
+                  if len(matches) != 1:
+                      raise RuntimeError(
+                          f"Expected exactly one migration {number}."
+                      )
+
+                  print(f"Applying to temporary copy: {matches[0].name}")
+
+                  connection.executescript(
+                      matches[0].read_text(encoding="utf-8")
+                  )
+
+              connection.execute("PRAGMA foreign_keys = ON")
+
+              after_fk = foreign_key_errors()
+
+              if after_fk:
+                  raise RuntimeError(
+                      f"Foreign key violations after migrations: {len(after_fk)}"
+                  )
+
+              user_count_after = connection.execute(
+                  "SELECT COUNT(*) FROM users"
+              ).fetchone()[0]
+
+              review_count_after = connection.execute(
+                  "SELECT COUNT(*) FROM user_registration_reviews"
+              ).fetchone()[0]
+
+              review_snapshot_after = connection.execute("""
+                  SELECT
+                    user_id,
+                    registration_status,
+                    reviewed_by,
+                    reviewed_at,
+                    rejection_reason,
+                    cancellation_reason,
+                    created_at,
+                    updated_at,
+                    admin_assisted_recovery_at,
+                    admin_assisted_recovery_by,
+                    admin_assisted_recovery_method,
+                    admin_assisted_recovery_reason
+                  FROM user_registration_reviews
+                  ORDER BY user_id
+              """).fetchall()
+
+              if user_count_before != user_count_after:
+                  raise RuntimeError("User count changed unexpectedly.")
+
+              if review_count_before != review_count_after:
+                  raise RuntimeError("Registration review count changed.")
+
+              if review_snapshot_before != review_snapshot_after:
+                  raise RuntimeError(
+                      "Existing registration review data changed unexpectedly."
+                  )
+
+              print(" ")
+              print("PASS: All migrations 0024-0032 executed.")
+              print("PASS: Foreign key integrity.")
+              print("PASS: Existing user count preserved.")
+              print("PASS: Existing registration review records preserved.")
+              print(f"Users checked: {user_count_after}")
+              print(f"Registration reviews checked: {review_count_after}")
+
+          finally:
+              connection.close()
+          PY
+
+      - name: Remove temporary production copy
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -n "${JM_TEMP_DIR:-}" ]; then
+            rm -rf "$JM_TEMP_DIR"
+          fi
+
+          echo "Temporary production copy cleanup completed."
