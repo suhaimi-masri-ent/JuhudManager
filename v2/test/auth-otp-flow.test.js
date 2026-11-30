@@ -311,6 +311,13 @@ class MockD1 {
   }
 
   async batch(statements) {
+
+    if (statements.length === 10) {
+      return statements.map(() => ({
+        meta: { changes: 0 }
+      }));
+    }
+    
     const snapshot = structuredClone({
       identity: this.identity,
       user: this.user,
