@@ -154,9 +154,20 @@ The backend must independently validate every operation, including requests subm
 
 The LIMITED Dashboard provides access to specifically authorized account and registration functions for users who do not yet have FULL operational access.
 
-It may be used for users whose email has been verified and whose registration is awaiting review, where the registration workflow permits such access.
+It may be used after the applicable registration workflow has authorized limited account activation.
 
-LIMITED access must not be used as a general workaround for disabled or suspended accounts.
+For Method B, once minimum identity verification is completed, the registration is approved by an authorized Admin and the applicant has securely set their own password, the account may be activated as:
+
+- Account Status: `ACTIVE`
+- Access Level: `LIMITED`
+
+This activation does not grant operational module access or an administrative role.
+
+Method A activation must follow its separately approved activation workflow. Method B activation rules must not automatically be assumed to apply to Method A.
+
+The LIMITED Dashboard must support eligible users regardless of whether they have an email address or phone number.
+
+A DISABLED or SUSPENDED account must not use the LIMITED Dashboard as a way to bypass account restrictions.
 
 ### 4.2 Dashboard Content
 
@@ -172,6 +183,23 @@ Depending on the user's actual account and registration state:
 - Account Security.
 - Notifications, if authorized.
 - Logout.
+
+For an eligible user with:
+
+- Registration Status: `UNDER_REVIEW`
+- Account Status: `ACTIVE`
+- Access Level: `LIMITED`
+
+the My Profile function must permit updates to only these fields:
+
+- Date of Birth.
+- Gender.
+- Marital Status.
+- Employment Status.
+
+No other profile fields may be editable through LIMITED access unless a separate approved policy explicitly authorizes them.
+
+The backend must enforce the same field-level restrictions as the frontend.
 
 Only functions permitted by the current account state may be displayed.
 
@@ -222,6 +250,11 @@ The interface must not display a rejected registration as an active operational 
 - A pending appointment must not grant appointment-based access.
 - LIMITED access must not expose private information belonging to other users.
 - Password Reset must not reactivate a DISABLED or SUSPENDED account.
+- An eligible `UNDER_REVIEW` + `ACTIVE` + `LIMITED` user may update only Date of Birth, Gender, Marital Status and Employment Status.
+- LIMITED access must not permit editing other profile fields, including name, address or profile photo, unless separately approved.
+- A user awaiting registration review must not receive operational access merely because the account status is ACTIVE.
+- LIMITED access must not grant access to Registration Management, User Management, UAC administration or other administrative functions.
+- Applicant Status Tracking for users who cannot use normal account login must remain a separate applicant-facing function.
 
 ---
 
@@ -1415,51 +1448,62 @@ These confirmed rules must be reflected in dashboard presentation and navigation
 
 ---
 
-## 13. Relationship to UAC Matrix and Other Specifications
+## 13. Relationship to Other Specifications and Document Precedence
 
-This document must be read together with:
+This document must be maintained consistently with the following specifications.
 
-- `UAC_MATRIX.md`
-- `MASTER_DECISION_REGISTER.md`
-- `MODULE_REQUIREMENTS.md`
-- `OPEN_DECISIONS_REGISTER.md`
+### Governance and Decisions
+- `MASTER-DECISION-REGISTER.md`
+- `OPEN-DECISIONS-REGISTER.md`
+
+### Authentication, Registration and Authorization
 - `AUTH.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `V2_IMPLEMENTATION_STATUS.md`
-- `V2_DESIGN_CHECKPOINT.md`
+- `UAC-MATRIX.md`
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- `ISSUE-011-REGISTRATION-LIFECYCLE.md`
 
-If a dashboard or navigation requirement conflicts with the UAC Matrix, the approved authorization decisions take precedence.
+### Account and User Management
+- Registration Management specification.
+- User Management specification.
+- Account Lifecycle specification.
 
-If a navigation requirement conflicts with a module's business rules, the applicable approved module rules take precedence.
+### Organization and Module Specifications
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `MODULE-REQUIREMENTS.md`
 
-Dashboard navigation is a presentation of permissions, not the source of permissions.
+### Supporting Specifications
+- `AUDIT-NOTIFICATION-SPEC.md`
 
-`AUTH.md` defines authentication, session and account-security requirements.
-
-The module specifications define operational workflows.
-
-The Master Decision Register records approved and provisional decisions.
-
-The Open Decisions Register identifies matters that remain unresolved.
-
-No dashboard specification may convert an unresolved business decision into an approved permission.
+### Implementation and QA
+- `PROJECT-IMPLEMENTATION-STATUS.md`
+- QA documents under `qa/`
 
 ### 13.1 Document Precedence
 
 Where documents appear to conflict:
 
-1. Latest explicitly approved project decision in `MASTER_DECISION_REGISTER.md`.
-2. Applicable confirmed requirements and approved governance decisions.
-3. `UAC_MATRIX.md` for authorization boundaries.
-4. Relevant module specification for operational business rules.
-5. `AUTH.md` for authentication and account-security rules.
-6. This document for dashboard and navigation presentation.
-7. Implementation notes and UI conventions.
+1. The latest explicitly approved project decision in the Master Decision Register establishes the policy baseline.
+2. The Open Decisions Register identifies matters that remain unresolved.
+3. The UAC Matrix defines roles, access levels, permissions and authorization boundaries.
+4. AUTH defines authentication, credentials and session-security requirements.
+5. The Registration-to-User Lifecycle Specification defines the coordinated registration-to-user lifecycle.
+6. Relevant module specifications define their respective operational workflows and business rules.
+7. Audit and Notification Specification defines shared audit and notification requirements.
+8. This document defines dashboard presentation and navigation behaviour only.
+9. Implementation notes and UI conventions must not override approved policy or authorization requirements.
 
-An implementation detail must not override an approved business or authorization rule.
+Issue #11 remains limited to duplicate and abandoned registrations. It does not replace the Registration-to-User Lifecycle Specification.
+
+Registration Management, User Management, Account Lifecycle, UAC, Audit/Notification and QA remain separately tracked but coordinated parts of the Registration-to-User Lifecycle Enhancement Workstream.
+
+Dashboard navigation must never grant permissions that have not been authorized by the backend.
+
+An unresolved business decision must not be converted into an approved permission through dashboard design or implementation.
+
+Before implementation, actual repository paths and filenames must be verified. References to documents that have not yet been created or renamed must not be treated as proof that those documents already exist.
 
 ---
 
