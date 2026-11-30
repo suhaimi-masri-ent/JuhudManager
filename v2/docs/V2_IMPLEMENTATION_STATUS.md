@@ -468,6 +468,71 @@ Urutan ujian:
 4. Pengesahan skop Admin negara.
 5. Ujian kemas kini profil Ahbab.
 
+### 6.8 Registration-to-User Lifecycle Enhancement Workstream
+
+**Status: IN PROGRESS — POLICY AND SPECIFICATION ALIGNMENT**
+
+Registration-to-User Lifecycle Enhancement Workstream menyelaraskan komponen berikut sebagai satu proses lifecycle:
+
+- Registration
+- Registration Management
+- User Management
+- Authentication
+- UAC and Authorization
+- Account Lifecycle
+- Audit and Notification
+- Functional and UI/UX QA
+
+Komponen dan isu pelaksanaan kekal berasingan, tetapi mesti saling dirujuk dan diselaraskan.
+
+**Skop isu berkaitan:**
+
+- Issue #11: Duplicate dan abandoned registrations sahaja.
+- Issue #12: Pending user tidak dipaparkan dalam Registration Management walaupun kelihatan dalam User Management.
+- Issue #13: Backend gagal menyimpan perubahan profil yang dibenarkan bagi pengguna UNDER_REVIEW dan LIMITED.
+
+**Method A — Self-registration**
+
+- Menggunakan pengesahan e-mel.
+- WhatsApp atau nombor telefon bukan syarat wajib.
+- National ID boleh dikumpulkan atau disahkan kemudian mengikut workflow yang diluluskan.
+- Kaedah pengaktifan akaun Method A kekal tertakluk kepada keputusan khusus yang diluluskan.
+
+**Method B — Assisted registration**
+
+- Untuk pemohon yang tidak mempunyai e-mel yang boleh disahkan.
+- Telefon atau WhatsApp bukan syarat wajib.
+- Pengesahan identiti boleh dilakukan secara bersemuka atau jarak jauh oleh pegawai yang diberi kuasa.
+- Pengesahan jarak jauh tertakluk kepada semakan manual Admin; video bukan syarat wajib.
+- Selepas pengesahan minimum dan kelulusan Admin, pengguna menetapkan kata laluan sendiri melalui mekanisme activation code.
+- Pengaktifan awal menghasilkan:
+  - Account Status: `ACTIVE`
+  - Access Level: `LIMITED`
+- Role dan akses operasi ditentukan melalui semakan Admin berikutnya.
+
+**LIMITED access**
+
+Pengguna dengan keadaan berikut:
+
+- Registration Status: `UNDER_REVIEW`
+- Account Status: `ACTIVE`
+- Access Level: `LIMITED`
+
+hanya boleh mengemas kini empat medan profil:
+
+- Date of Birth
+- Gender
+- Marital Status
+- Employment Status
+
+Backend mesti menguatkuasakan allowlist yang sama seperti frontend.
+
+LIMITED tidak memberikan akses kepada modul operasi atau fungsi pentadbiran.
+
+**Implementation control**
+
+Status pelaksanaan setiap komponen mesti dinilai berdasarkan kod, schema, ujian dan bukti deployment. Kelulusan polisi atau kewujudan UI/jadual database sahaja tidak membuktikan fungsi telah siap.
+
 ---
 
 ## 7. Authorization and UAC
@@ -1108,6 +1173,15 @@ Ujian seterusnya perlu meliputi:
 14. Audit completeness.
 15. Production smoke tests.
 16. V1/V2 deployment separation tests.
+17. Method A registration and activation workflow tests.
+18. Method B identity verification and activation workflow tests.
+19. Registration Management and User Management consistency tests.
+20. UNDER_REVIEW + ACTIVE + LIMITED profile allowlist tests.
+21. Backend rejection tests for unauthorized profile fields.
+22. Registration-to-User Lifecycle end-to-end tests.
+23. Audit persistence and notification failure handling tests.
+24. Applicant Status Tracking security tests, after its specification and implementation are approved.
+    
 
 ### 27.2 Development Environment Note
 
@@ -1552,24 +1626,44 @@ Status `DEPLOYED` mesti menyatakan environment yang telah disahkan.
 
 Status `REPORTED PASS` mesti dikekalkan sehingga ujian dijalankan semula atau bukti terkini diperoleh.
 
-### 41.1 Related Documents
+### 41.1 Related Documents and Workstream Alignment
 
-Dokumen ini mesti kekal selaras dengan:
+Dokumen ini mesti dikekalkan selaras dengan dokumen berikut:
 
+**Governance and Decisions**
 - `MASTER_DECISION_REGISTER.md`
-- `MODULE_REQUIREMENTS.md`
 - `OPEN_DECISIONS_REGISTER.md`
-- `V2_DESIGN_CHECKPOINT.md`
-- `AUTH.md`
-- `UAC_MATRIX.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `REPOSITORY_DISPOSITION.md`
 
-Spesifikasi modul menentukan keperluan dan tingkah laku. Master Decision Register menentukan keputusan. Dokumen ini menentukan status pelaksanaan dan roadmap.
+**Authentication and Registration**
+- `AUTH.md`
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- Issue #11 — Registration Lifecycle
+
+**Authorization**
+- `UAC_MATRIX.md`
+
+**Audit and Notifications**
+- `AUDIT_NOTIFICATION_SPEC_V2.md`
+
+**Dashboard and Modules**
+- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `MODULE_REQUIREMENTS.md`
+- JMV2-001 — Ahbab Profile and Account Management
+- JMV2-002 — Organization Structure and Governance
+- JMV2-003 — Syukbah Management
+- JMV2-004 — Takaza Management
+
+**Implementation and QA**
+- QA specifications and test evidence under the applicable QA documentation.
+
+Dokumen ini merekodkan status pelaksanaan dan roadmap. Dokumen spesifikasi menentukan keperluan serta tingkah laku sistem. Master Decision Register merekodkan keputusan yang telah diluluskan, manakala Open Decisions Register merekodkan perkara yang masih belum diputuskan.
+
+Issue #11 kekal khusus kepada duplicate dan abandoned registrations. Ia tidak menggantikan Registration-to-User Lifecycle Specification.
+
+Registration Management, User Management, Account Lifecycle, UAC, Audit/Notification dan QA kekal sebagai komponen berasingan yang diselaraskan dalam Registration-to-User Lifecycle Enhancement Workstream.
+
+Nama dan laluan fail hendaklah disahkan terhadap repository sebenar sebelum dianggap sebagai rujukan fail yang sah.
+
 
 ---
 
