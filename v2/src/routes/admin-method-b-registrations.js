@@ -23,6 +23,11 @@ const ALLOWED_VERIFICATION_METHODS = [
   "OTHER"
 ];
 
+const ALLOWED_REVIEW_DECISIONS = [
+  "APPROVED",
+  "REJECTED"
+];
+
 function httpError(message, status) {
   const error = new Error(message);
   error.status = status;
@@ -513,19 +518,17 @@ async function verifyNationalId({
     );
   }
 
-  let verificationRecordedNow = false;
   let verifiedAt = identity.verified_at;
+  let verificationRecordedNow = false;
 
-  if (
+  const alreadyVerified =
     identity.verification_status === "VERIFIED" &&
     identity.verification_method === "ADMIN_MANUAL" &&
     identity.verified_by &&
     identity.verified_at &&
-    identity.expires_at === null
-  ) {
-    // Supports retry if identity verification succeeded
-    // but the review status transition did not complete.
-  } else {
+    identity.expires_at === null;
+
+  if (!alreadyVerified) {
     if (
       !["PENDING", "EXPIRED"].includes(
         identity.verification_status
@@ -540,7 +543,7 @@ async function verifyNationalId({
 
     verifiedAt = new Date().toISOString();
 
-    const update = await db.prepare(
+    const updateStatement = db.prepare(
       `UPDATE user_auth_identities
        SET
          verification_status = 'VERIFIED',
@@ -568,11 +571,75 @@ async function verifyNationalId({
       verifiedAt,
       identity.identity_id,
       userId
-    ).run();
+    );
 
-    if ((update?.meta?.changes ?? 0) !== 1) {
+    const auditStatement = db.prepare(
+      `INSERT INTO audit_logs (
+         audit_id,
+         actor_user_id,
+         action,
+         entity_type,
+         entity_id,
+         before_json,
+         after_json,
+         reason,
+         created_at
+       )
+       SELECT
+         lower(hex(randomblob(16))),
+         ?1,
+         'METHOD_B_NATIONAL_ID_VERIFIED',
+         'USER_REGISTRATION',
+         ?2,
+         ?3,
+         ?4,
+         ?5,
+         ?6
+       WHERE EXISTS (
+         SELECT 1
+         FROM user_auth_identities i
+         WHERE i.identity_id = ?7
+           AND i.user_id = ?2
+           AND i.verification_status = 'VERIFIED'
+           AND i.verification_method = 'ADMIN_MANUAL'
+           AND i.verified_by = ?1
+           AND i.verified_at = ?6
+           AND i.expires_at IS NULL
+       )`
+    ).bind(
+      administratorId,
+      userId,
+      JSON.stringify({
+        verificationStatus: "PENDING"
+      }),
+      JSON.stringify({
+        verificationStatus: "VERIFIED",
+        verificationMethod: "ADMIN_MANUAL",
+        verificationEvidenceMethod: verificationMethod,
+        verifiedBy: administratorId,
+        verifiedAt
+      }),
+      reason,
+      verifiedAt,
+      identity.identity_id
+    );
+
+    // D1 batch is transactional. If the audit insert fails,
+    // the identity update and migration 0028 sync are rolled back.
+    const batchResults = await db.batch([
+      updateStatement,
+      auditStatement
+    ]);
+
+    const updateChanges =
+      batchResults?.[0]?.meta?.changes ?? 0;
+
+    const auditChanges =
+      batchResults?.[1]?.meta?.changes ?? 0;
+
+    if (updateChanges !== 1 || auditChanges !== 1) {
       throw httpError(
-        "National ID verification could not be recorded. Refresh and try again.",
+        "National ID verification and its audit record could not both be committed. Refresh and retry.",
         409
       );
     }
@@ -614,59 +681,9 @@ async function verifyNationalId({
 
   verifiedAt = identity.verified_at;
 
-  if (verificationRecordedNow) {
-    const audit = await db.prepare(
-      `INSERT INTO audit_logs (
-         audit_id,
-         actor_user_id,
-         action,
-         entity_type,
-         entity_id,
-         before_json,
-         after_json,
-         reason,
-         created_at
-       )
-       VALUES (
-         lower(hex(randomblob(16))),
-         ?1,
-         'METHOD_B_NATIONAL_ID_VERIFIED',
-         'USER_REGISTRATION',
-         ?2,
-         ?3,
-         ?4,
-         ?5,
-         ?6
-       )`
-    ).bind(
-      administratorId,
-      userId,
-      JSON.stringify({
-        verificationStatus: "PENDING"
-      }),
-      JSON.stringify({
-        verificationStatus: "VERIFIED",
-        verificationMethod: "ADMIN_MANUAL",
-        verificationEvidenceMethod: verificationMethod,
-        verifiedBy: administratorId,
-        verifiedAt
-      }),
-      reason,
-      verifiedAt
-    ).run();
-
-    if ((audit?.meta?.changes ?? 0) !== 1) {
-      throw new Error(
-        "National ID verification audit could not be recorded."
-      );
-    }
-  }
-
-  // The database trigger in migration 0027 validates:
-  // - the identity and durable detail are VERIFIED
-  // - the verifier has an Admin role
-  // - the verifier has the correct country assignment,
-  //   or is a Super Admin.
+  // The database trigger validates the verifier's role and
+  // country authority, and the migration 0028 trigger synchronizes
+  // the durable identity detail.
   const reviewUpdate = await db.prepare(
     `UPDATE user_registration_reviews
      SET
@@ -707,11 +724,128 @@ async function verifyNationalId({
     userId,
     identityVerificationStatus: "VERIFIED",
     verificationMethod: "ADMIN_MANUAL",
+    verificationRecordedNow,
     verifiedBy: identity.verified_by,
     verifiedAt,
     registrationStatus: finalStatus,
     accountStatus: "DISABLED",
     message: "National ID verified. Registration is awaiting a separate approval decision."
+  });
+}
+
+async function reviewRegistration({
+  db,
+  userId,
+  scope,
+  administratorId,
+  decision,
+  reason
+}) {
+  if (!ALLOWED_REVIEW_DECISIONS.includes(decision)) {
+    throw httpError(
+      "Decision must be APPROVED or REJECTED.",
+      400
+    );
+  }
+
+  const registration = await getAccessibleRegistration({
+    db,
+    userId,
+    scope
+  });
+
+  if (registration.registration_status !== "PENDING_REVIEW") {
+    throw httpError(
+      "Only registrations awaiting review can be approved or rejected.",
+      409
+    );
+  }
+
+  if (registration.account_status !== "DISABLED") {
+    throw httpError(
+      "Registration account is not in the expected disabled state.",
+      409
+    );
+  }
+
+  const reviewedAt = new Date().toISOString();
+
+  const result = await db.prepare(
+    `UPDATE user_registration_reviews
+     SET
+       registration_status = ?1,
+       reviewed_by = ?2,
+       reviewed_at = ?3,
+       rejection_reason = ?4,
+       review_reason = ?5,
+       updated_at = ?3
+     WHERE user_id = ?6
+       AND registration_method = 'METHOD_B'
+       AND registration_status = 'PENDING_REVIEW'
+       AND EXISTS (
+         SELECT 1
+         FROM users u
+         WHERE u.user_id = ?6
+           AND u.account_status = 'DISABLED'
+       )`
+  ).bind(
+    decision,
+    administratorId,
+    reviewedAt,
+    decision === "REJECTED" ? reason : null,
+    reason,
+    userId
+  ).run();
+
+  if ((result?.meta?.changes ?? 0) !== 1) {
+    throw httpError(
+      "Registration decision was not recorded. It may already have been reviewed. Refresh and check its current status.",
+      409
+    );
+  }
+
+  // Migration 0027 automatically changes account status and writes
+  // the decision audit. Migration 0030 ensures review_reason is
+  // included in that audit. Do not insert a second audit here.
+  const updated = await db.prepare(
+    `SELECT
+       r.registration_status,
+       r.reviewed_by,
+       r.reviewed_at,
+       r.review_reason,
+       u.account_status
+     FROM user_registration_reviews r
+     INNER JOIN users u
+       ON u.user_id = r.user_id
+     WHERE r.user_id = ?1
+       AND r.registration_method = 'METHOD_B'
+     LIMIT 1`
+  ).bind(userId).first();
+
+  if (
+    !updated ||
+    updated.registration_status !== decision ||
+    updated.reviewed_by !== administratorId ||
+    updated.account_status !== (
+      decision === "APPROVED" ? "ACTIVE" : "DISABLED"
+    )
+  ) {
+    throw new Error(
+      "Registration decision did not reach its expected final state."
+    );
+  }
+
+  return json({
+    ok: true,
+    userId,
+    registrationStatus: updated.registration_status,
+    accountStatus: updated.account_status,
+    reviewedBy: updated.reviewed_by,
+    reviewedAt: updated.reviewed_at,
+    reason: updated.review_reason,
+    message: decision === "APPROVED"
+      ? "Registration approved. The account is now active."
+      : "Registration rejected. The account remains disabled."
   });
 }
 
@@ -736,7 +870,6 @@ export async function handleAdminMethodBRegistrationRequest(
 
     const {
       session,
-      administrator,
       scope
     } = await requireMethodBAdmin(request, env);
 
@@ -818,9 +951,37 @@ export async function handleAdminMethodBRegistrationRequest(
         db: env.DB,
         userId,
         scope,
-        administratorId: administrator.userId,
+        administratorId: session.userId,
         reason: validateReason(body),
         verificationMethod: body.verificationMethod
+      });
+    }
+
+    const reviewMatch = url.pathname.match(
+      /^\/admin\/method-b\/registrations\/([0-9a-f-]{36})\/review$/i
+    );
+
+    if (
+      reviewMatch &&
+      request.method === "POST"
+    ) {
+      const userId = reviewMatch[1];
+
+      if (!validUserId(userId)) {
+        throw httpError("Invalid user ID.", 400);
+      }
+
+      const body = await readJson(request);
+
+      return await reviewRegistration({
+        db: env.DB,
+        userId,
+        scope,
+        administratorId: session.userId,
+        decision: typeof body.decision === "string"
+          ? body.decision.trim().toUpperCase()
+          : "",
+        reason: validateReason(body)
       });
     }
 
