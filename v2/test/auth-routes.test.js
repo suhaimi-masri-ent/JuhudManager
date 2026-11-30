@@ -143,6 +143,19 @@ mock.module("../src/auth/credentials.js", {
   }
 });
 
+mock.module("../src/auth/registration/method-b.js", {
+  exports: {
+    async createMethodBRegistrationDraft() {
+      return {
+        userId: "method-b-user",
+        accountStatus: "DISABLED",
+        registrationStatus: "AWAITING_ADMIN_VERIFICATION",
+        nextStep: "ADMIN_VERIFICATION"
+      };
+    }
+  }
+});
+
 const { handleAuthRequest } = await import("../src/routes/auth.js");
 
 const env = {
