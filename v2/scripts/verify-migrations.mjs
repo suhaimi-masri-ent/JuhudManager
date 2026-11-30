@@ -254,7 +254,14 @@ try {
   console.log("");
   console.log("Testing registration cancellation protections.");
 
+  // A single Super Admin acts as the reviewer and is also
+  // the protected Super Admin target.
+  // Migration 0009 permits only one SUPER_ADMIN role.
   const actorId = "test-super-admin-actor";
+  const protectedSuperAdminId = actorId;
+
+  const activeSessionUserId = "test-active-session-user";
+  const normalUserId = "test-normal-cancellation-user";
 
   db.prepare(`
     INSERT INTO users (
@@ -271,6 +278,11 @@ try {
     VALUES (?, 'role-super-admin')
   `).run(actorId);
 
+  const insertReview = db.prepare(`
+    INSERT INTO user_registration_reviews (user_id)
+    VALUES (?)
+  `);
+
   // The bootstrap owner must never be cancellable.
   // The email is cleared only inside this isolated test DB
   // so the earlier cancellation prerequisites are satisfied.
@@ -280,17 +292,11 @@ try {
     WHERE user_id = ?
   `).run(BOOTSTRAP_USER.userId);
 
-  const insertReview = db.prepare(`
-    INSERT INTO user_registration_reviews (user_id)
-    VALUES (?)
-  `);
+  // Create the protected Super Admin registration review.
+  insertReview.run(protectedSuperAdminId);
 
-  const protectedSuperAdminId = "test-protected-super-admin";
-  const activeSessionUserId = "test-active-session-user";
-  const normalUserId = "test-normal-cancellation-user";
-
+  // Create the ordinary test users.
   for (const userId of [
-    protectedSuperAdminId,
     activeSessionUserId,
     normalUserId
   ]) {
@@ -307,11 +313,7 @@ try {
     insertReview.run(userId);
   }
 
-  db.prepare(`
-    INSERT INTO user_roles (user_id, role_id)
-    VALUES (?, 'role-super-admin')
-  `).run(protectedSuperAdminId);
-
+  // Create one active session for the session-protection test.
   db.prepare(`
     INSERT INTO user_sessions (
       session_id,
@@ -341,18 +343,21 @@ try {
     `).run(actorId, userId);
   };
 
+  // Bootstrap owner protection.
   expectRejected(
     () => cancelRegistration(BOOTSTRAP_USER.userId),
     "The protected bootstrap owner cannot be cancelled.",
     "Bootstrap owner cancellation is blocked"
   );
 
+  // Super Admin protection.
   expectRejected(
     () => cancelRegistration(protectedSuperAdminId),
     "A SUPER_ADMIN account cannot be cancelled.",
     "SUPER_ADMIN cancellation is blocked"
   );
 
+  // Active session protection.
   expectRejected(
     () => cancelRegistration(activeSessionUserId),
     "All active sessions must be revoked before registration cancellation.",
@@ -388,7 +393,6 @@ try {
   );
 
   pass("Eligible normal registration can be cancelled and audited.");
-
   // -------------------------------------------------------
   // Final result
   // -------------------------------------------------------
