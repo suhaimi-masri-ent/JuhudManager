@@ -158,6 +158,13 @@ class Statement {
       };
     }
 
+    // Method B password revocation.
+    // This Method A/LEGACY test fixture contains no Method B drafts.
+    // The new lifecycle SQL must therefore be accepted with zero changes.
+    if (this.sql.includes("UPDATE user_credentials")) {
+      return { meta: { changes: 0 } };
+    }    
+
     throw new Error("Unexpected SQL: " + this.sql);
   }
 }
