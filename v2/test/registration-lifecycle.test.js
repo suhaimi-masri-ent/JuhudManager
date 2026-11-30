@@ -7,6 +7,8 @@ import {
   cleanupExpiredRegistrationDrafts
 } from "../src/auth/registration-lifecycle.js";
 
+const NOW = "2026-02-01T00:00:00.000Z";
+
 class Statement {
   constructor(db, sql) {
     this.db = db;
@@ -37,6 +39,57 @@ class Statement {
     const candidateIds = new Set(
       candidates.map(review => review.user_id)
     );
+
+    if (this.sql.includes("INSERT INTO auth_events")) {
+      let changes = 0;
+
+      for (const session of this.db.sessions) {
+        if (
+          candidateIds.has(session.user_id) &&
+          session.revoked_at == null
+        ) {
+          const review = this.db.reviews.find(
+            row => row.user_id === session.user_id
+          );
+
+          this.db.events.push({
+            event_id: `event-${this.db.events.length + 1}`,
+            user_id: session.user_id,
+            session_id: session.session_id,
+            event_type: "SESSION_REVOKED",
+            event_status: "SUCCESS",
+            event_details: JSON.stringify({
+              reason: "REGISTRATION_DRAFT_EXPIRED",
+              registrationMethod: review.registration_method ?? "LEGACY",
+              registrationStatus: review.registration_status,
+              revocationReason: "SECURITY_ACTION"
+            }),
+            created_at: now
+          });
+
+          changes++;
+        }
+      }
+
+      return { meta: { changes } };
+    }
+
+    if (this.sql.includes("UPDATE user_sessions")) {
+      let changes = 0;
+
+      for (const session of this.db.sessions) {
+        if (
+          candidateIds.has(session.user_id) &&
+          session.revoked_at == null
+        ) {
+          session.revoked_at = now;
+          session.revocation_reason = "SECURITY_ACTION";
+          changes++;
+        }
+      }
+
+      return { meta: { changes } };
+    }
 
     if (this.sql.includes("UPDATE auth_otp_requests")) {
       let changes = 0;
@@ -158,12 +211,9 @@ class Statement {
       };
     }
 
-    // Method B password revocation.
-    // This Method A/LEGACY test fixture contains no Method B drafts.
-    // The new lifecycle SQL must therefore be accepted with zero changes.
     if (this.sql.includes("UPDATE user_credentials")) {
       return { meta: { changes: 0 } };
-    }    
+    }
 
     throw new Error("Unexpected SQL: " + this.sql);
   }
@@ -174,23 +224,55 @@ class MockD1 {
     this.reviews = [
       {
         user_id: "due-user",
+        registration_method: "METHOD_A",
         registration_status: "AWAITING_EMAIL_VERIFICATION",
         draft_expires_at: "2026-01-01T00:00:00.000Z",
         draft_expired_at: null
       },
       {
         user_id: "active-user",
+        registration_method: "METHOD_A",
         registration_status: "AWAITING_EMAIL_VERIFICATION",
         draft_expires_at: "2027-01-01T00:00:00.000Z",
         draft_expired_at: null
       },
       {
         user_id: "legacy-user",
+        registration_method: "LEGACY",
         registration_status: "AWAITING_EMAIL_VERIFICATION",
         draft_expires_at: null,
         draft_expired_at: null
       }
     ];
+
+    this.sessions = [
+      {
+        session_id: "due-session-1",
+        user_id: "due-user",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "due-session-2",
+        user_id: "due-user",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "active-session",
+        user_id: "active-user",
+        revoked_at: null,
+        revocation_reason: null
+      },
+      {
+        session_id: "other-user-session",
+        user_id: "other-user",
+        revoked_at: null,
+        revocation_reason: null
+      }
+    ];
+
+    this.events = [];
 
     this.identities = [
       {
@@ -303,6 +385,8 @@ class MockD1 {
   async batch(statements) {
     const snapshot = structuredClone({
       reviews: this.reviews,
+      sessions: this.sessions,
+      events: this.events,
       identities: this.identities,
       requests: this.requests,
       recoveryOtps: this.recoveryOtps,
@@ -326,9 +410,35 @@ class MockD1 {
   }
 }
 
-const NOW = "2026-02-01T00:00:00.000Z";
+function assertRevocationAudit(db, expectedCount) {
+  assert.equal(db.events.length, expectedCount);
 
-test("inline expiry invalidates all temporary registration records", async () => {
+  for (const event of db.events) {
+    assert.equal(event.event_type, "SESSION_REVOKED");
+    assert.equal(event.event_status, "SUCCESS");
+
+    const details = JSON.parse(event.event_details);
+
+    assert.equal(details.reason, "REGISTRATION_DRAFT_EXPIRED");
+    assert.equal(details.revocationReason, "SECURITY_ACTION");
+    assert.equal(
+      details.registrationStatus,
+      "AWAITING_EMAIL_VERIFICATION"
+    );
+  }
+
+  for (const event of db.events) {
+    const session = db.sessions.find(
+      row => row.session_id === event.session_id
+    );
+
+    assert.ok(session);
+    assert.equal(session.revoked_at, NOW);
+    assert.equal(session.revocation_reason, "SECURITY_ACTION");
+  }
+}
+
+test("inline expiry invalidates temporary records and revokes active sessions", async () => {
   const db = new MockD1();
 
   const result = await expireRegistrationDraftIfDue({
@@ -346,6 +456,9 @@ test("inline expiry invalidates all temporary registration records", async () =>
   assert.equal(result.invalidatedRecoveryGrants, 1);
   assert.equal(result.expiredEmailIdentities, 1);
   assert.equal(result.expiredEmailClaims, 1);
+  assert.equal(result.recordedSessionRevocationEvents, 2);
+  assert.equal(result.revokedSessions, 2);
+  assert.equal(result.expiredDrafts, 1);
 
   assert.equal(db.reviews[0].draft_expired_at, NOW);
   assert.equal(db.identities[0].verification_status, "EXPIRED");
@@ -355,6 +468,8 @@ test("inline expiry invalidates all temporary registration records", async () =>
 
   assert.equal(db.claims[0].claim_status, "EXPIRED");
   assert.equal(db.claims[0].released_at, NOW);
+
+  assertRevocationAudit(db, 2);
 });
 
 test("inline expiry leaves active and legacy drafts unchanged", async () => {
@@ -386,9 +501,13 @@ test("inline expiry leaves active and legacy drafts unchanged", async () => {
 
   assert.equal(db.claims[1].claim_status, "ACTIVE");
   assert.equal(db.claims[2].claim_status, "ACTIVE");
+
+  assert.equal(db.sessions[2].revoked_at, null);
+  assert.equal(db.sessions[3].revoked_at, null);
+  assert.equal(db.events.length, 0);
 });
 
-test("scheduled cleanup expires due drafts and preserves active and legacy drafts", async () => {
+test("scheduled cleanup expires due drafts and revokes only their sessions", async () => {
   const db = new MockD1();
 
   const result = await cleanupExpiredRegistrationDrafts({
@@ -403,6 +522,8 @@ test("scheduled cleanup expires due drafts and preserves active and legacy draft
   assert.equal(result.invalidatedRecoveryGrants, 1);
   assert.equal(result.expiredEmailIdentities, 1);
   assert.equal(result.expiredEmailClaims, 1);
+  assert.equal(result.recordedSessionRevocationEvents, 2);
+  assert.equal(result.revokedSessions, 2);
   assert.equal(result.deletedIdempotencyRecords, 1);
 
   assert.equal(db.reviews[0].draft_expired_at, NOW);
@@ -426,6 +547,10 @@ test("scheduled cleanup expires due drafts and preserves active and legacy draft
   assert.equal(db.claims[0].claim_status, "EXPIRED");
   assert.equal(db.claims[1].claim_status, "ACTIVE");
   assert.equal(db.claims[2].claim_status, "ACTIVE");
+
+  assert.equal(db.sessions[2].revoked_at, null);
+  assert.equal(db.sessions[3].revoked_at, null);
+  assertRevocationAudit(db, 2);
 
   assert.equal(db.idempotency.length, 1);
   assert.equal(db.idempotency[0].user_id, "active-record");
@@ -453,4 +578,13 @@ test("inline expiry is idempotent after the draft has expired", async () => {
   assert.equal(second.invalidatedRecoveryGrants, 0);
   assert.equal(second.expiredEmailIdentities, 0);
   assert.equal(second.expiredEmailClaims, 0);
+  assert.equal(second.recordedSessionRevocationEvents, 0);
+  assert.equal(second.revokedSessions, 0);
+  assert.equal(second.expiredDrafts, 0);
+
+  assert.equal(db.events.length, 2);
+  assert.equal(
+    db.sessions.filter(row => row.revoked_at === NOW).length,
+    2
+  );
 });
