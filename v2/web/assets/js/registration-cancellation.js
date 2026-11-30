@@ -5,6 +5,11 @@ const $ = (id) => document.getElementById(id);
 
 const ACCESS_TOKEN_KEY = "jm_access_token";
 
+const CANCELLABLE_REGISTRATION_STATUSES = new Set([
+    "AWAITING EMAIL VERIFICATION",
+    "AWAITING ADMIN VERIFICATION"
+]);
+
 let selectedUserId = null;
 let requestSequence = 0;
 
@@ -24,10 +29,13 @@ function setStatus(message, isError = false) {
 }
 
 function resetPanel() {
+    requestSequence++;
+
     $("registrationCancellationPanel").hidden = true;
     $("registrationCancellationEligibility").textContent = "";
     $("registrationCancellationForm").reset();
     $("submitRegistrationCancellation").disabled = true;
+
     selectedUserId = null;
 }
 
@@ -37,14 +45,20 @@ function currentProfileId() {
 
 async function loadEligibility() {
     const userId = currentProfileId();
+
     const registrationStatus =
-        $("detailRegistrationStatus").textContent.trim();
+        $("detailRegistrationStatus").textContent
+            .trim()
+            .toUpperCase();
 
-    const isAwaitingVerification =
-        registrationStatus.toUpperCase() ===
-        "AWAITING EMAIL VERIFICATION";
+    const isCancellableStatus =
+        CANCELLABLE_REGISTRATION_STATUSES.has(registrationStatus);
 
-    if (!userId || userId === "—" || !isAwaitingVerification) {
+    if (
+        !userId ||
+        userId === "—" ||
+        !isCancellableStatus
+    ) {
         resetPanel();
         return;
     }
@@ -52,11 +66,15 @@ async function loadEligibility() {
     const sequence = ++requestSequence;
 
     selectedUserId = userId;
+
     $("registrationCancellationPanel").hidden = false;
     $("submitRegistrationCancellation").disabled = true;
 
+    $("registrationCancellationForm").hidden = false;
     $("registrationCancellationEligibility").textContent =
         "Checking cancellation eligibility…";
+
+    $("registrationCancellationStatus").hidden = true;
 
     try {
         const result = await apiRequest(
@@ -75,7 +93,9 @@ async function loadEligibility() {
         const eligibility = result.cancellation;
 
         if (!eligibility) {
-            throw new Error("Eligibility information was not returned.");
+            throw new Error(
+                "Eligibility information was not returned."
+            );
         }
 
         if (!eligibility.eligible) {
@@ -83,20 +103,32 @@ async function loadEligibility() {
                 "Cancellation is not permitted:\n" +
                 (eligibility.blockers || []).join("\n");
 
+            $("submitRegistrationCancellation").disabled = true;
             return;
         }
 
         $("registrationCancellationEligibility").textContent =
             "Eligible for cancellation.\n\n" +
+            `Registration method: ${eligibility.registrationMethod}\n` +
             `Unverified identity records to revoke: ${eligibility.identitiesToRevoke}\n` +
             `Pending authentication identities to revoke: ${eligibility.pendingAuthIdentitiesToRevoke}\n` +
-            `Active OTP requests to invalidate: ${eligibility.activeOtpRequestsToInvalidate}\n\n` +
+            `Active OTP requests to invalidate: ${eligibility.activeOtpRequestsToInvalidate}\n` +
+            `Active recovery OTPs to invalidate: ${eligibility.activeRecoveryOtpsToInvalidate}\n` +
+            `Active recovery grants to invalidate: ${eligibility.activeRecoveryGrantsToInvalidate}\n` +
+            `Active email claims to release: ${eligibility.activeEmailClaimsToRelease}\n` +
+            `Active password credentials to revoke: ${eligibility.activePasswordCredentialsToRevoke}\n` +
+            `Active sessions to revoke: ${eligibility.activeSessionsToRevoke}\n\n` +
             `Account: ${eligibility.fullName}\n` +
             `User ID: ${eligibility.userId}`;
 
         $("submitRegistrationCancellation").disabled = false;
     } catch (error) {
-        if (sequence !== requestSequence) return;
+        if (
+            sequence !== requestSequence ||
+            selectedUserId !== userId
+        ) {
+            return;
+        }
 
         $("registrationCancellationEligibility").textContent =
             `Unable to check eligibility: ${error.message}`;
@@ -144,6 +176,7 @@ async function submitCancellation(event) {
     if (!confirmed) return;
 
     const button = $("submitRegistrationCancellation");
+
     button.disabled = true;
     button.textContent = "Cancelling…";
 
@@ -170,6 +203,7 @@ async function submitCancellation(event) {
         window.location.reload();
     } catch (error) {
         setStatus(error.message, true);
+
         button.disabled = false;
         button.textContent = "Cancel Registration";
     }
