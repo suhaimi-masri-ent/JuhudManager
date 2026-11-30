@@ -46,20 +46,172 @@ function dueDraftCandidatesSql() {
   `;
 }
 
+function dueSessionEventSql(inline) {
+  if (inline) {
+    return `
+      INSERT INTO auth_events (
+        event_id,
+        user_id,
+        session_id,
+        event_type,
+        event_status,
+        event_details,
+        created_at
+      )
+      SELECT
+        lower(hex(randomblob(16))),
+        s.user_id,
+        s.session_id,
+        'SESSION_REVOKED',
+        'SUCCESS',
+        json_object(
+          'reason', 'REGISTRATION_DRAFT_EXPIRED',
+          'registrationMethod', r.registration_method,
+          'registrationStatus', r.registration_status,
+          'revocationReason', 'SECURITY_ACTION'
+        ),
+        ?1
+      FROM user_sessions s
+      INNER JOIN user_registration_reviews r
+        ON r.user_id = s.user_id
+      WHERE s.user_id = ?2
+        AND s.revoked_at IS NULL
+        AND (
+          (
+            r.registration_method IN ('METHOD_A','LEGACY')
+            AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+          )
+          OR
+          (
+            r.registration_method = 'METHOD_B'
+            AND r.registration_status = 'AWAITING_ADMIN_VERIFICATION'
+          )
+        )
+        AND r.draft_expired_at IS NULL
+        AND r.draft_expires_at IS NOT NULL
+        AND r.draft_expires_at <= ?1
+    `;
+  }
+
+  return `
+    INSERT INTO auth_events (
+      event_id,
+      user_id,
+      session_id,
+      event_type,
+      event_status,
+      event_details,
+      created_at
+    )
+    SELECT
+      lower(hex(randomblob(16))),
+      s.user_id,
+      s.session_id,
+      'SESSION_REVOKED',
+      'SUCCESS',
+      json_object(
+        'reason', 'REGISTRATION_DRAFT_EXPIRED',
+        'registrationMethod', r.registration_method,
+        'registrationStatus', r.registration_status,
+        'revocationReason', 'SECURITY_ACTION'
+      ),
+      ?1
+    FROM user_sessions s
+    INNER JOIN user_registration_reviews r
+      ON r.user_id = s.user_id
+    WHERE s.revoked_at IS NULL
+      AND s.user_id IN (
+        SELECT user_id
+        FROM user_registration_reviews
+        WHERE (
+          (
+            registration_method IN ('METHOD_A','LEGACY')
+            AND registration_status = 'AWAITING_EMAIL_VERIFICATION'
+          )
+          OR
+          (
+            registration_method = 'METHOD_B'
+            AND registration_status = 'AWAITING_ADMIN_VERIFICATION'
+          )
+        )
+          AND draft_expired_at IS NULL
+          AND draft_expires_at IS NOT NULL
+          AND draft_expires_at <= ?1
+        ORDER BY draft_expires_at ASC
+        LIMIT ?2
+      )
+      AND r.draft_expired_at IS NULL
+      AND r.draft_expires_at IS NOT NULL
+      AND r.draft_expires_at <= ?1
+  `;
+}
+
+function dueSessionRevokeSql(inline) {
+  if (inline) {
+    return `
+      UPDATE user_sessions
+      SET
+        revoked_at = ?1,
+        revocation_reason = 'SECURITY_ACTION'
+      WHERE user_id = ?2
+        AND revoked_at IS NULL
+        AND EXISTS (
+          SELECT 1
+          FROM user_registration_reviews r
+          WHERE r.user_id = user_sessions.user_id
+            AND (
+              (
+                r.registration_method IN ('METHOD_A','LEGACY')
+                AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
+              )
+              OR
+              (
+                r.registration_method = 'METHOD_B'
+                AND r.registration_status = 'AWAITING_ADMIN_VERIFICATION'
+              )
+            )
+            AND r.draft_expired_at IS NULL
+            AND r.draft_expires_at IS NOT NULL
+            AND r.draft_expires_at <= ?1
+        )
+    `;
+  }
+
+  return `
+    UPDATE user_sessions
+    SET
+      revoked_at = ?1,
+      revocation_reason = 'SECURITY_ACTION'
+    WHERE revoked_at IS NULL
+      AND user_id IN (
+        SELECT user_id
+        FROM user_registration_reviews
+        WHERE (
+          (
+            registration_method IN ('METHOD_A','LEGACY')
+            AND registration_status = 'AWAITING_EMAIL_VERIFICATION'
+          )
+          OR
+          (
+            registration_method = 'METHOD_B'
+            AND registration_status = 'AWAITING_ADMIN_VERIFICATION'
+          )
+        )
+          AND draft_expired_at IS NULL
+          AND draft_expires_at IS NOT NULL
+          AND draft_expires_at <= ?1
+        ORDER BY draft_expires_at ASC
+        LIMIT ?2
+      )
+  `;
+}
+
 async function runExpiryBatch({
   db,
   timestamp,
   candidateUsers,
   userId = null
 }) {
-  const candidateClause = userId
-    ? "user_id = ?2"
-    : `user_id IN (${candidateUsers})`;
-
-  const bindCandidates = statement => userId
-    ? statement.bind(timestamp, userId)
-    : statement.bind(timestamp, timestamp, candidateUsers.limit);
-
   const methodADue = userId
     ? dueDraftExistsSql("METHOD_A")
     : null;
@@ -243,7 +395,7 @@ async function runExpiryBatch({
   }
 
   // 6. Expire pending Method B National ID authentication identity.
-  // The durable identity detail remains UNVERIFIED and is never released here.
+  // The durable identity detail remains UNVERIFIED and is never released.
   {
     const sql = userId
       ? `UPDATE user_auth_identities
@@ -313,7 +465,27 @@ async function runExpiryBatch({
     );
   }
 
-  // 8. Mark both types of due drafts expired last.
+  // 8. Record SESSION_REVOKED events before changing session rows.
+  statements.push(
+    userId
+      ? db.prepare(dueSessionEventSql(true)).bind(timestamp, userId)
+      : db.prepare(dueSessionEventSql(false)).bind(
+          timestamp,
+          candidateUsers.limit
+        )
+  );
+
+  // 9. Revoke all active sessions belonging to due drafts.
+  statements.push(
+    userId
+      ? db.prepare(dueSessionRevokeSql(true)).bind(timestamp, userId)
+      : db.prepare(dueSessionRevokeSql(false)).bind(
+          timestamp,
+          candidateUsers.limit
+        )
+  );
+
+  // 10. Mark both types of due drafts expired last.
   {
     const sql = userId
       ? `UPDATE user_registration_reviews
@@ -376,7 +548,9 @@ async function runExpiryBatch({
     expiredEmailClaims: results?.[4]?.meta?.changes ?? 0,
     expiredNationalIdIdentities: results?.[5]?.meta?.changes ?? 0,
     revokedPasswordCredentials: results?.[6]?.meta?.changes ?? 0,
-    expiredDrafts: results?.[7]?.meta?.changes ?? 0
+    recordedSessionRevocationEvents: results?.[7]?.meta?.changes ?? 0,
+    revokedSessions: results?.[8]?.meta?.changes ?? 0,
+    expiredDrafts: results?.[9]?.meta?.changes ?? 0
   };
 }
 
