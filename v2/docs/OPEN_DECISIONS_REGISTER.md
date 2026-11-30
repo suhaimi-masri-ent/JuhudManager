@@ -1,10 +1,11 @@
-
 # JuhudManager V2 — Open Decisions Register
 
-**Document ID:** JMV2-ODR-001  
-**Version:** 2.2  
-**Date:** 29 November 2026  
-**Status:** Open Decisions — Pending Resolution
+| Atribut | Maklumat |
+| :--- | :--- |
+| **Document ID** | `JMV2-ODR-001` |
+| **Version** | `v2.2` |
+| **Date** | 29 November 2026 |
+| **Status** | 🟠 *Open Decisions — Pending Resolution* |
 
 ---
 
@@ -476,6 +477,224 @@ The following principles are already confirmed:
 Until approved, developers must not invent a recovery workflow or use direct database changes as a substitute.
 
 **Implementation impact:** Authentication, identity verification, credential recovery, Admin authorization, security notifications, sessions and audit.
+
+
+## ODR-017 — Method A Account Activation Sequence
+
+**Status: OPEN**
+
+Method A applies to applicants who have an email address that can be verified.
+
+Email OTP verification confirms control of the email address. It does not, by itself, establish full identity verification or registration approval.
+
+The exact account activation sequence for Method A has not been finalized.
+
+**Decision required:**
+
+- Whether the applicant establishes a password during initial registration or after registration approval.
+- Whether account creation occurs before or after identity verification.
+- Whether account activation occurs immediately after email verification or only after registration approval.
+- Whether an approved Method A account initially receives `ACTIVE + LIMITED`.
+- Whether role and access assignment follows the same separate review process as Method B.
+- How an applicant is notified when further identity verification is required.
+- How incomplete or abandoned Method A registrations are handled without creating duplicate accounts.
+
+Method A must not automatically inherit the Method B activation-code process unless separately approved.
+
+**Implementation impact:** Registration, authentication, account lifecycle, password establishment, role assignment and notifications.
+
+
+## ODR-018 — Method B Login Identifier and Authentication
+
+**Status: OPEN**
+
+Method B supports applicants who do not have an email address that can be verified. A phone number or WhatsApp account is optional.
+
+The final login identifier and authentication process for Method B have not been approved.
+
+**Decision required:**
+
+- Whether National ID is the primary login identifier.
+- Whether country selection or country identification is required during login.
+- Whether National ID must be entered in full or through another protected identifier.
+- Whether password authentication is sufficient after successful account activation.
+- Whether an additional verification factor is required.
+- How duplicate or conflicting National ID records are handled.
+- How users authenticate when their National ID information has been corrected.
+- How login attempts are rate-limited and monitored.
+- How users recover access when they have no verified email or phone.
+
+The login process must not expose whether another person's National ID is registered.
+
+**Implementation impact:** Authentication, identity lookup, account security, login UI, rate limiting and account recovery.
+
+
+## ODR-019 — Method B One-Time Activation Code Security
+
+**Status: OPEN**
+
+The Method B activation direction is already confirmed:
+
+- Registration must be approved by an authorized Admin after minimum identity verification.
+- The account is created after approval.
+- The user receives a one-time activation code.
+- Secure in-person handover may be used when the applicant has no usable contact channel.
+- The user privately establishes their own permanent password.
+- Admin must not see or set the permanent password.
+- Successful activation starts the account at `ACTIVE + LIMITED`.
+- Role and access assignment is a subsequent Admin process.
+
+The detailed activation-code security controls remain unresolved.
+
+**Decision required:**
+
+- Activation-code format and entropy.
+- Code expiry period.
+- Maximum failed attempts.
+- Resend or reissue cooldown.
+- Whether an unused code may be revoked.
+- How a replacement code invalidates the previous code.
+- How in-person handover is recorded and acknowledged.
+- How the applicant's identity is checked before reissue.
+- Whether two-person authorization is required for specified cases.
+- How activation attempts and successful activation are audited.
+- How expired, consumed, compromised or disputed codes are handled.
+
+An activation code must be single-use and must not be treated as a permanent password.
+
+The detailed implementation must prevent replay, brute-force attempts and unauthorized account activation.
+
+**Implementation impact:** Account activation, authentication, credential security, Admin workflow, notifications and audit.
+
+
+## ODR-020 — Remote Identity Verification Evidence Governance
+
+**Status: OPEN**
+
+The following Method B verification principles are confirmed:
+
+- Face-to-face and remote identity verification are supported.
+- Remote verification may use live video or submitted video/evidence.
+- Video is not mandatory for every Method B applicant.
+- The verification officer assesses whether video evidence is necessary.
+- The officer records the reason and informs the applicant of the purpose.
+- The requirement is subject to approval by an authorized Admin.
+- An alternative verification method may be considered if the applicant cannot provide video.
+- Video evidence does not automatically approve registration or activate an account.
+
+The detailed evidence governance and privacy controls remain unresolved.
+
+**Decision required:**
+
+- Permitted video and supporting evidence formats.
+- Minimum evidence requirements for each verification scenario.
+- Secure submission and storage mechanisms.
+- Which officers and Admin roles may view evidence.
+- Whether evidence access requires a recorded reason.
+- Whether downloading or exporting evidence is permitted.
+- Whether live video sessions may be recorded.
+- Retention periods for submitted video and supporting evidence.
+- Deletion and disposal procedures after the retention period.
+- Handling of disputed, insufficient or suspected fraudulent evidence.
+- Applicant access, correction and appeal rights.
+- Whether additional approval is required before evidence is shared with another authorized authority.
+
+Evidence handling must follow data minimization, restricted access, auditability and approved retention rules.
+
+This item must be coordinated with ODR-015 — Registration Data Retention and Cleanup Periods.
+
+**Implementation impact:** Method B verification, evidence storage, privacy, security, Admin authorization, audit and retention.
+
+
+## ODR-021 — Registration Dashboard Counter Definitions
+
+**Status: OPEN**
+
+The Admin Dashboard must provide three registration counter indicators:
+
+- `Pending`
+- `Require Attention`
+- `Awaiting Identity Verification`
+
+The three counters may overlap and must not be treated as mutually exclusive totals.
+
+Selecting a counter opens Registration Management with the corresponding category filter.
+
+Counter visibility and filtered records must respect the user's authorized administrative scope.
+
+Counts must be derived from actual registration data. A retrieval failure must be shown as an error and must not be represented as zero.
+
+The exact category definitions and counting rules remain unresolved.
+
+**Decision required:**
+
+- Which registration statuses qualify for `Pending`.
+- Which conditions qualify for `Require Attention`.
+- Which identity-verification states qualify for `Awaiting Identity Verification`.
+- Whether expired, disputed or abandoned registrations are included.
+- Whether registrations awaiting applicant action are included.
+- Whether registrations awaiting Admin action are included.
+- Whether one registration may appear in all three categories.
+- How duplicate or linked registration records are counted.
+- Whether counters include Method A and Method B equally.
+- How changes in registration state affect counter refresh.
+- How category filters and backend queries remain consistent.
+
+The three counters must not be implemented using invented or inconsistent status assumptions.
+
+Applicant-facing Registration Status Tracking is separate from these Admin Dashboard counters.
+
+**Implementation impact:** Dashboard, Registration Management, backend queries, authorization, filtering, data consistency and QA.
+
+
+## ODR-022 — Applicant Registration Status Tracking Portal
+
+**Status: OPEN**
+
+A separate applicant-facing Registration Status Tracking portal is proposed for Method A and Method B applicants.
+
+The portal is separate from normal account login.
+
+The proposed access method uses:
+
+- Registration Reference.
+- Status Access Code.
+
+The applicant may use these credentials to view limited information about their own registration.
+
+The proposed information includes:
+
+- Registration submitted date.
+- Current registration status.
+- Last status update.
+- Required applicant action, if any.
+- Relevant instructions.
+
+The portal must not disclose full National ID, identity documents or internal Admin notes.
+
+**Decision required:**
+
+- Whether the Registration Reference and Status Access Code model is approved.
+- How the reference and access code are generated and delivered.
+- Whether the access code is provided at initial submission.
+- How access codes are securely stored and verified.
+- Access-code expiry and regeneration rules.
+- Rate limits and failed-attempt handling.
+- Whether access codes may be revoked.
+- How an applicant without email or phone receives and retains the credentials.
+- How lost credentials are reissued after identity verification.
+- Which registration status details may be disclosed.
+- Whether Method A applicants also receive email notifications.
+- How status access and credential reissue are audited.
+- How the portal handles cancelled, expired, duplicate and disputed registrations.
+
+For Method B applicants without a contact channel, secure in-person provision of the reference and access code may be considered.
+
+An Admin must verify the applicant's identity before reissuing lost access credentials.
+
+The portal must not provide access to normal account functions or bypass account authentication and authorization.
+
+**Implementation impact:** Applicant portal, registration workflow, access-code security, identity verification, notifications, privacy and audit.
 
 
 ---
