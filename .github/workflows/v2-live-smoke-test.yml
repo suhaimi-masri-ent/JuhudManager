@@ -1,0 +1,115 @@
+
+name: V2 Live Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-live-smoke-test
+  cancel-in-progress: false
+
+jobs:
+  live-smoke-test:
+    name: Test Production Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check Worker Health
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BASE_URL="https://juhudmanager-v2-api.bitsuhami.workers.dev"
+          HEALTH_URL="${BASE_URL}/health"
+          EXPECTED_ORIGIN="https://suhaimi-masri-ent.github.io"
+
+          echo "=================================="
+          echo "JUHUDMANAGER V2 LIVE SMOKE TEST"
+          echo "=================================="
+
+          echo ""
+          echo "[1/5] Checking Worker HTTP response"
+
+          HTTP_STATUS=$(curl -sS \
+            --retry 3 \
+            --retry-delay 2 \
+            -H "Origin: ${EXPECTED_ORIGIN}" \
+            -D response-headers.txt \
+            -o response.json \
+            -w "%{http_code}" \
+            "${HEALTH_URL}")
+
+          echo "HTTP Status: ${HTTP_STATUS}"
+
+          if [ "${HTTP_STATUS}" != "200" ]; then
+            echo "FAIL: Worker did not return HTTP 200"
+            cat response.json
+            exit 1
+          fi
+
+          echo "PASS: Worker HTTP response"
+
+          echo ""
+          echo "[2/5] Checking JSON response"
+
+          if ! jq -e . response.json >/dev/null; then
+            echo "FAIL: Invalid JSON response"
+            cat response.json
+            exit 1
+          fi
+
+          cat response.json
+
+          echo "PASS: Valid JSON"
+
+          echo ""
+          echo "[3/5] Checking Worker identity"
+
+          jq -e '
+            .status == "ok" and
+            .service == "juhudmanager-v2-api" and
+            .environment == "production"
+          ' response.json >/dev/null
+
+          echo "PASS: Worker identity and environment"
+
+          echo ""
+          echo "[4/5] Checking database"
+
+          jq -e '
+            .database == "connected" and
+            (.tables | type == "number") and
+            (.tables >= 1)
+          ' response.json >/dev/null
+
+          echo "PASS: Database connected"
+          echo "Tables: $(jq -r '.tables' response.json)"
+
+          echo ""
+          echo "[5/5] Checking CORS"
+
+          ACTUAL_ORIGIN=$(
+            grep -i '^access-control-allow-origin:' response-headers.txt |
+            tail -n 1 |
+            sed 's/^[^:]*:[[:space:]]*//' |
+            tr -d '\r'
+          )
+
+          echo "Expected: ${EXPECTED_ORIGIN}"
+          echo "Actual:   ${ACTUAL_ORIGIN:-MISSING}"
+
+          if [ "${ACTUAL_ORIGIN}" != "${EXPECTED_ORIGIN}" ]; then
+            echo "FAIL: CORS origin mismatch"
+            exit 1
+          fi
+
+          echo "PASS: CORS configuration"
+
+          echo ""
+          echo "=================================="
+          echo "ALL LIVE SMOKE TESTS PASSED"
+          echo "=================================="
