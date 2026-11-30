@@ -308,52 +308,88 @@ Permanent user-record removal is a separate restricted process and must not be t
 
 **Retention periods requiring further approval remain PENDING/TBD.** No unapproved retention duration may be invented or treated as confirmed.
 
+
 ### 3.7 LIMITED Access
 
-**Decision: CONFIRMED — STRICT BASIC-PROFILE ACCESS ONLY**
+**Decision: CONFIRMED — RESTRICTED BASIC-PROFILE ACCESS**
 
-LIMITED is a restricted access level for an eligible authenticated user awaiting completion of the applicable registration or identity verification process.
+LIMITED is a restricted access level. It may be used for an eligible authenticated user whose account is active but whose registration, identity verification, review or access assignment is not yet complete.
 
-Permitted actions:
+`LIMITED` does not override account status. A `DISABLED` or `SUSPENDED` account must not obtain access through LIMITED.
 
-- View the user's own basic profile.
-- Update permitted basic profile fields.
+#### Permitted Actions
 
-Permitted basic profile fields:
+An eligible user with `ACTIVE + LIMITED` may:
 
-- Full Name.
-- Date of Birth.
-- Residential Address.
-- Profile Photo.
+- View their own basic profile.
+- Update only the following basic profile fields:
+  - Date of Birth.
+  - Gender.
+  - Marital Status.
+  - Employment Status.
+- View their own applicable account or registration status.
+- View relevant notifications concerning their own account or registration.
 
-The following are not permitted through ordinary LIMITED access:
+The four fields above are the complete ordinary LIMITED profile-editing allowlist.
 
+#### Prohibited Actions
+
+Ordinary LIMITED access does not permit:
+
+- Full Name editing.
+- Residential Address editing.
+- Profile Photo editing.
 - National ID or Passport editing.
 - Ordinary email editing.
 - Ordinary phone or WhatsApp editing.
-- Password change.
+- Password or credential management, except through a separately authorized authentication workflow.
 - Session or token management.
 - Operational module access.
 - Access to another user's profile or records.
 - Administrative functions.
 - Registration-management actions reserved for Admin.
 - Takaza, Jemaah, Syukbah, KAWAIF or TAFAKUT operations.
+- Role or access-level assignment.
 
-Email and WhatsApp changes require separate verification workflows.
+Email and phone/WhatsApp changes require their respective identity verification workflows.
 
-National ID corrections require an authorized identity verification process.
+National ID corrections require an authorized identity-verification process.
+
+#### Backend Enforcement
 
 Backend enforcement is mandatory:
 
 - Authenticate the requesting user.
+- Confirm that the account status permits access.
+- Confirm the user's current registration status and LIMITED eligibility.
 - Confirm ownership of the target profile.
-- Enforce a field-level allowlist.
-- Reject unauthorized changes to identity, role, access level and account status.
-- Record relevant profile changes.
+- Enforce the four-field allowlist.
+- Reject unauthorized changes to identity, credentials, role, access level and account status.
+- Record relevant profile changes and audit information.
 
 Frontend menu hiding alone is insufficient.
 
-LIMITED access must not be granted to `DISABLED` or `SUSPENDED` accounts.
+The backend eligibility rules and frontend controls must be consistent.
+
+#### Under Review and Limited
+
+An eligible account with registration status `UNDER_REVIEW`, account status `ACTIVE` and access level `LIMITED` may update only the four approved fields while awaiting review.
+
+This permission does not grant access to operational modules or administrative functions.
+
+An account that is `DISABLED` or `SUSPENDED` must not use this exception.
+
+#### Method B Initial Access
+
+After successful Method B activation, the account starts as:
+
+- Account status: `ACTIVE`.
+- Access level: `LIMITED`.
+
+The subsequent role and access review is a separate Admin process.
+
+`ACTIVE + LIMITED` must not be interpreted as FULL access or automatic assignment of an operational role.
+
 
 ### 3.8 Login and Sessions
 
@@ -526,6 +562,49 @@ Implementation status must be supported by:
 - Operational verification where required.
 
 Where evidence is incomplete, status must remain `NOT IMPLEMENTED` or `NEEDS VERIFICATION`, as appropriate.
+
+
+### 3.17 Registration Management Dashboard Indicators
+
+**Decision: CONFIRMED — THREE REGISTRATION COUNTERS**
+
+The Admin Dashboard must provide three small registration counter indicators:
+
+1. `Pending`
+2. `Require Attention`
+3. `Awaiting Identity Verification`
+
+#### Counter Behaviour
+
+- Each counter represents its own qualifying registration category.
+- Categories may overlap. The three counts must not be added together as if they represent mutually exclusive registrations.
+- Selecting a counter opens Registration Management with the corresponding category filter applied.
+- The filtered view must show the registrations that qualify for the selected category.
+- The counter must reflect actual database records. Dummy or hard-coded counts are not permitted.
+
+#### Administrative Scope
+
+Counter results and filtered records must respect the authority of the current user:
+
+- `SUPER_ADMIN`: global scope, subject to authorized system access.
+- Country `ADMIN`: assigned country scope.
+- Appointed Registration Officer: documented appointment scope.
+
+A user must not obtain registration information outside their authorized scope by using Dashboard counters or filters.
+
+#### Data and Error Handling
+
+- Counts must be derived from current registration data.
+- Relevant registration state changes must be reflected in the counters.
+- A data retrieval failure must be displayed as an error state.
+- A retrieval failure must not be represented as a zero count.
+- Records requiring attention must remain discoverable through Registration Management.
+- Counter selection must not bypass Registration Management authorization.
+
+The precise qualifying conditions for each category must be defined consistently in the Registration Management specification and backend query rules.
+
+Applicant-facing Registration Status Tracking is a separate function and must not be confused with these Admin Dashboard counters.
+
 
 ---
 
