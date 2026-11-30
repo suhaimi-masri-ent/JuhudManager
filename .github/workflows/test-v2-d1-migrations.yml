@@ -39,7 +39,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          for number in $(seq -w 1 32); do
+          for n in $(seq 1 32); do
+            number=$(printf '%04d' "$n")
+
             count=$(find migrations -maxdepth 1 \
               -type f -name "${number}_*.sql" | wc -l)
 
@@ -50,7 +52,7 @@ jobs:
           done
 
           echo "All migration files 0001-0032 are present."
-
+          
       - name: Apply migrations to fresh local D1
         shell: bash
         run: |
