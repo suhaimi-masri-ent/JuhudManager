@@ -1331,38 +1331,49 @@ The following matters are already established and must not be reopened merely be
 - Identity conflicts must not be decided by earliest registration time.
 - LIMITED access is restricted to the user's own basic profile view and permitted updates.
 
-## 17. Related Documents
+## 17. Related Documents and Precedence
 
-- `MASTER_DECISION_REGISTER.md`
-- `OPEN_DECISIONS_REGISTER.md`
-- `MODULE_REQUIREMENTS.md`
+This UAC Matrix must be maintained consistently with:
+
+### Governance and Decisions
+- `MASTER-DECISION-REGISTER.md`
+- `OPEN-DECISIONS-REGISTER.md`
+
+### Authentication and Registration Lifecycle
 - `AUTH.md`
-- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `V2_DESIGN_CHECKPOINT.md`
-- `V2_IMPLEMENTATION_STATUS.md`
-- `REPOSITORY_DISPOSITION.md`
-- `docs/SYSTEM_REALIGNMENT_DESIGN.md`
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- `ISSUE-011-REGISTRATION-LIFECYCLE.md`
+
+### Organization and Module Specifications
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `MODULE-REQUIREMENTS.md`
+
+### Supporting Specifications
+- `AUDIT-NOTIFICATION-SPEC.md`
+- `DASHBOARD-NAVIGATION-SPEC.md`
+
+### Implementation and QA
+- `PROJECT-IMPLEMENTATION-STATUS.md`
+- QA documents under `qa/`
 
 If a conflict exists:
 
-1. The latest explicitly approved project decision in the Master Decision Register takes precedence.
+1. The latest explicitly approved project decision in the Master Decision Register establishes the policy baseline.
 2. The Open Decisions Register identifies matters that remain unresolved.
-3. This UAC document defines authorization principles and permission boundaries.
-4. Organization documents define organizational structure and governance.
-5. Module documents define operational requirements and workflows.
-6. Authentication and registration requirements are defined in `AUTH.md`.
-7. Registration lifecycle requirements are defined in `ISSUE-11-REGISTRATION-LIFECYCLE.md`.
-8. Dashboard and navigation documents define presentation, not authorization.
-9. Open decisions must remain `OPEN`, `PENDING`, `PROVISIONAL` or `ON HOLD` until resolved.
+3. This UAC Matrix defines roles, access levels, permissions, authorization and administrative scope.
+4. `AUTH.md` defines authentication, credentials, registration authentication and session security.
+5. `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md` defines the coordinated registration-to-user lifecycle.
+6. Organization and module specifications define their respective governance and operational requirements.
+7. Dashboard and navigation specifications define presentation and navigation, not authorization.
+8. Issue #11 remains limited to duplicate and abandoned registrations. It does not replace the Registration-to-User Lifecycle Specification.
+9. An unresolved business decision must not be converted into an approved permission through implementation.
 
 A module document must not grant permissions that contradict the approved UAC baseline.
 
-The UAC document must not convert an unresolved business decision into an approved permission.
+----
 
 ## 18. Baseline Approval and Working Rules
 
@@ -1416,6 +1427,7 @@ Working rules:
 - Never claim implementation is complete without verified source code, tests and deployment evidence.
 - Preserve all sensitive decisions and authorization changes in audit history.
 - Deny by default whenever authorization cannot be established.
+- Never expand Issue #11 beyond duplicate and abandoned registrations. Registration Management, User Management, Account Lifecycle, UAC and Audit/Notification must remain separately tracked and cross-linked.
 
 ---
 
