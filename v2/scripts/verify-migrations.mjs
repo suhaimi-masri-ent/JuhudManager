@@ -302,7 +302,7 @@ try {
         account_status
       )
       VALUES (?, ?, NULL, 'DISABLED')
-    `).run(userId, 'Test User ${userId}');
+    `).run(userId, `Test User ${userId}`);
 
     insertReview.run(userId);
   }
