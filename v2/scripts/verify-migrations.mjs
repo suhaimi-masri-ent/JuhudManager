@@ -17,6 +17,15 @@ const BOOTSTRAP_USER = {
   email: "al.masri.ent@gmail.com"
 };
 
+const LEGACY_FIXTURE = {
+  userId: "test-legacy-cancelled-user",
+  fullName: "Test Legacy Cancelled User",
+  reason: "Automated legacy migration preservation test",
+  reviewedAt: "2026-11-30T00:00:00.000Z",
+  createdAt: "2026-11-25T00:00:00.000Z",
+  updatedAt: "2026-11-28T00:00:00.000Z"
+};
+
 function pass(message) {
   console.log(`PASS: ${message}`);
 }
@@ -49,6 +58,115 @@ function expectRejected(action, expectedMessage, label) {
   pass(label);
 }
 
+function createLegacyCancelledFixture(db) {
+  db.prepare(`
+    INSERT INTO users (
+      user_id,
+      full_name,
+      email,
+      account_status
+    )
+    VALUES (?, ?, NULL, 'DISABLED')
+  `).run(
+    LEGACY_FIXTURE.userId,
+    LEGACY_FIXTURE.fullName
+  );
+
+  db.prepare(`
+    INSERT INTO user_registration_reviews (
+      user_id,
+      registration_status,
+      reviewed_by,
+      reviewed_at,
+      cancellation_reason,
+      created_at,
+      updated_at
+    )
+    VALUES (?, 'CANCELLED', ?, ?, ?, ?, ?)
+  `).run(
+    LEGACY_FIXTURE.userId,
+    BOOTSTRAP_USER.userId,
+    LEGACY_FIXTURE.reviewedAt,
+    LEGACY_FIXTURE.reason,
+    LEGACY_FIXTURE.createdAt,
+    LEGACY_FIXTURE.updatedAt
+  );
+
+  pass("Legacy CANCELLED registration fixture created before migration 0027.");
+}
+
+function verifyLegacyCancelledFixture(db, stage) {
+  const row = db.prepare(`
+    SELECT
+      user_id,
+      registration_method,
+      registration_country_id,
+      registration_status,
+      reviewed_by,
+      reviewed_at,
+      cancellation_reason,
+      created_at,
+      updated_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(LEGACY_FIXTURE.userId);
+
+  assert.ok(
+    row,
+    `Legacy registration record is missing ${stage}.`
+  );
+
+  assert.equal(
+    row.registration_method,
+    "LEGACY",
+    `Legacy registration method is incorrect ${stage}.`
+  );
+
+  assert.equal(
+    row.registration_country_id,
+    null,
+    `Legacy registration country must be NULL ${stage}.`
+  );
+
+  assert.equal(
+    row.registration_status,
+    "CANCELLED",
+    `Legacy registration status was not preserved ${stage}.`
+  );
+
+  assert.equal(
+    row.reviewed_by,
+    BOOTSTRAP_USER.userId,
+    `Legacy reviewer was not preserved ${stage}.`
+  );
+
+  assert.equal(
+    row.reviewed_at,
+    LEGACY_FIXTURE.reviewedAt,
+    `Legacy review timestamp was not preserved ${stage}.`
+  );
+
+  assert.equal(
+    row.cancellation_reason,
+    LEGACY_FIXTURE.reason,
+    `Legacy cancellation reason was not preserved ${stage}.`
+  );
+
+  assert.equal(
+    row.created_at,
+    LEGACY_FIXTURE.createdAt,
+    `Legacy creation timestamp was not preserved ${stage}.`
+  );
+
+  assert.equal(
+    row.updated_at,
+    LEGACY_FIXTURE.updatedAt,
+    `Legacy update timestamp was not preserved ${stage}.`
+  );
+
+  pass(`Legacy CANCELLED registration preserved ${stage}.`);
+}
+
 if (!existsSync(MIGRATIONS_DIR)) {
   fail(`Migration directory not found: ${MIGRATIONS_DIR}`);
 }
@@ -78,7 +196,9 @@ for (let index = 0; index < EXPECTED_MIGRATION_COUNT; index++) {
   );
 }
 
-pass(`Migration sequence 0001-${String(EXPECTED_MIGRATION_COUNT).padStart(4, "0")} is complete.`);
+pass(
+  `Migration sequence 0001-${String(EXPECTED_MIGRATION_COUNT).padStart(4, "0")} is complete.`
+);
 
 const db = new DatabaseSync(":memory:");
 
@@ -110,6 +230,12 @@ try {
       pass("Local bootstrap owner fixture prepared.");
     }
 
+    // Create a realistic old-schema CANCELLED record
+    // immediately before migration 0027 rebuilds the table.
+    if (migrationNumber === 27) {
+      createLegacyCancelledFixture(db);
+    }
+
     const sql = readFileSync(
       join(MIGRATIONS_DIR, file),
       "utf8"
@@ -132,7 +258,22 @@ try {
         `Migration failed: ${file}\n${error.message}`
       );
     }
+
+    // Immediately verify that migration 0027 preserved
+    // the old registration record and converted it to LEGACY.
+    if (migrationNumber === 27) {
+      verifyLegacyCancelledFixture(
+        db,
+        "immediately after migration 0027"
+      );
+    }
   }
+
+  // Verify again after every migration through 0032.
+  verifyLegacyCancelledFixture(
+    db,
+    "after all migrations through 0032"
+  );
 
   const integrity = db.prepare(
     "PRAGMA integrity_check;"
@@ -254,9 +395,6 @@ try {
   console.log("");
   console.log("Testing registration cancellation protections.");
 
-  // A single Super Admin acts as the reviewer and is also
-  // the protected Super Admin target.
-  // Migration 0009 permits only one SUPER_ADMIN role.
   const actorId = "test-super-admin-actor";
   const protectedSuperAdminId = actorId;
 
@@ -292,11 +430,9 @@ try {
     WHERE user_id = ?
   `).run(BOOTSTRAP_USER.userId);
 
-  // Create registration reviews for protected accounts.
   insertReview.run(BOOTSTRAP_USER.userId);
   insertReview.run(protectedSuperAdminId);
-  
-  // Create the ordinary test users.
+
   for (const userId of [
     activeSessionUserId,
     normalUserId
@@ -314,7 +450,6 @@ try {
     insertReview.run(userId);
   }
 
-  // Create one active session for the session-protection test.
   db.prepare(`
     INSERT INTO user_sessions (
       session_id,
@@ -344,28 +479,24 @@ try {
     `).run(actorId, userId);
   };
 
-  // Bootstrap owner protection.
   expectRejected(
     () => cancelRegistration(BOOTSTRAP_USER.userId),
     "The protected bootstrap owner cannot be cancelled.",
     "Bootstrap owner cancellation is blocked"
   );
 
-  // Super Admin protection.
   expectRejected(
     () => cancelRegistration(protectedSuperAdminId),
     "A SUPER_ADMIN account cannot be cancelled.",
     "SUPER_ADMIN cancellation is blocked"
   );
 
-  // Active session protection.
   expectRejected(
     () => cancelRegistration(activeSessionUserId),
     "All active sessions must be revoked before registration cancellation.",
     "Cancellation with an active session is blocked"
   );
 
-  // A normal eligible registration can still be cancelled.
   cancelRegistration(normalUserId);
 
   const normalRegistration = db.prepare(`
@@ -394,6 +525,7 @@ try {
   );
 
   pass("Eligible normal registration can be cancelled and audited.");
+
   // -------------------------------------------------------
   // Final result
   // -------------------------------------------------------
@@ -402,6 +534,7 @@ try {
   console.log("========================================");
   console.log("SUCCESS: All migration checks passed.");
   console.log(`Migrations tested: ${files.length}`);
+  console.log("Legacy CANCELLED record preservation: PASS");
   console.log("Foreign key violations: 0");
   console.log("Migration 0032 behavioral tests: 4 passed");
   console.log("Production D1 accessed: NO");
