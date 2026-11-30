@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   test-migrations:
-    name: Test all V2 migrations on local D1
+    name: Diagnose V2 local D1 migrations
     runs-on: ubuntu-latest
 
     defaults:
@@ -41,7 +41,6 @@ jobs:
 
           for n in $(seq 1 32); do
             number=$(printf '%04d' "$n")
-
             count=$(find migrations -maxdepth 1 \
               -type f -name "${number}_*.sql" | wc -l)
 
@@ -52,18 +51,60 @@ jobs:
           done
 
           echo "All migration files 0001-0032 are present."
-          
-      - name: Apply migrations to fresh local D1
+
+      - name: Apply migrations with detailed diagnostics
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
 
           rm -rf .wrangler/state/v3/d1
 
-          npx wrangler d1 migrations apply \
+          echo "Starting fresh local D1 migration test..."
+
+          if npx wrangler --log-level debug d1 migrations apply \
             juhudmanager-v2-db \
             --local \
-            --config wrangler.jsonc
+            --config wrangler.jsonc; then
+            echo "All migrations applied successfully."
+          else
+            status=$?
+
+            echo "::error::Local D1 migration failed."
+
+            LOG_DIR="$HOME/.config/.wrangler/logs"
+
+            if [ -d "$LOG_DIR" ]; then
+              echo "========== WRANGLER DEBUG LOGS =========="
+
+              find "$LOG_DIR" -maxdepth 1 \
+                -type f -name 'wrangler-*.log' \
+                -printf '%T@ %p\n' |
+                sort -nr |
+                head -3 |
+                cut -d' ' -f2- |
+                while IFS= read -r logfile; do
+                  echo "========== $logfile =========="
+                  cat "$logfile"
+                done
+            else
+              echo "Wrangler log directory not found: $LOG_DIR"
+            fi
+
+            echo "========== MIGRATION FILES 0001-0004 =========="
+
+            for n in 1 2 3 4; do
+              number=$(printf '%04d' "$n")
+              file=$(find migrations -maxdepth 1 \
+                -type f -name "${number}_*.sql" | head -1)
+
+              if [ -n "$file" ]; then
+                echo "========== $file =========="
+                cat "$file"
+              fi
+            done
+
+            exit "$status"
+          fi
 
       - name: Verify migration history
         shell: bash
