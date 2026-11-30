@@ -1,10 +1,17 @@
-# JUHUDMANAGER V2 — AUTHENTICATION & USER REGISTRATION SPECIFICATION
+# JuhudManager V2 — Authentication & User Registration Specification
 
-**Document ID:** JMV2-AUTH-001
-**Version:** 1.4 — Registration Policy Consolidation
-**Status:** APPROVED POLICY BASELINE — IMPLEMENTATION PENDING VERIFICATION
-**Last Updated:** 1 December 2026
-**Repository Path:** `v2/docs/AUTH.md`
+| Metadata | Details |
+| :--- | :--- |
+| **Document ID** | `JMV2-AUTH-001` |
+| **Version** | `1.4` — *Registration Policy Consolidation* |
+| **Status** | `APPROVED POLICY BASELINE` — *Implementation Pending Verification* |
+| **Last Updated** | 1 December 2026 |
+| **Repository Path** | [`v2/docs/AUTH.md`](./AUTH.md) |
+
+> [!IMPORTANT]
+> **Baseline Status:** This document represents the approved policy baseline (`v1.4`). Implementation details are currently pending verification against QA acceptance criteria.
+
+---
 
 ---
 
