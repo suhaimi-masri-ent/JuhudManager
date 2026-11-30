@@ -222,6 +222,12 @@ class Statement {
       return { meta: { changes: 0 } };
     }
 
+    // Method B password revocation is covered by lifecycle tests.
+    // This OTP fixture contains only Method A registration data.
+    if (sql.includes("UPDATE user_credentials")) {
+      return { meta: { changes: 0 } };
+    }
+    
     throw new Error("Unexpected SQL: " + sql);
   }
 }
