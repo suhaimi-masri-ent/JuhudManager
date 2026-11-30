@@ -434,20 +434,31 @@ A submitted request must not be displayed as an approved decision until the back
 
 ### 6.3 Duplicate and Abandoned Registrations
 
-Duplicate and abandoned registration handling must follow the dedicated Issue #11 scope.
+Issue #11 is specifically limited to duplicate and abandoned registrations.
 
-Issue #11 remains limited to:
+Its supporting technical scope includes:
 
-- Duplicate registrations.
-- Conflicting identity claims.
-- Abandoned or incomplete registrations.
-- Registration resume and expiry safeguards.
-- Idempotency and repeated submission.
-- Controlled identity claim retention and release.
+- Detecting duplicate or conflicting registration attempts.
+- Identifying existing incomplete or abandoned registrations.
+- Allowing applicants to resume an existing registration where appropriate.
+- Preventing duplicate records caused by repeated submissions, retries or OTP requests.
+- Applying appropriate expiry and retention safeguards to incomplete registrations and temporary identity reservations.
+- Preserving required registration and audit history.
+- Controlling the release of identity claims through an authorized process.
 
-Issue #11 must not become an omnibus issue for Registration Management, User Management, UAC or the entire account lifecycle.
+These controls are supporting measures for preventing and managing duplicate and abandoned registrations. They do not expand Issue #11 into a general Registration Management, User Management, UAC or Account Lifecycle issue.
 
-Related work remains separately tracked and cross-linked.
+The following remain separately tracked and cross-linked:
+
+- Registration Management.
+- User Management.
+- UAC and authorization.
+- Account lifecycle.
+- Audit and notification.
+- Functional and UI/UX QA.
+
+Related GitHub issues must retain their own objectives, scope and acceptance criteria.
+
 
 ---
 
@@ -1301,6 +1312,22 @@ The coordinated workstream must keep related GitHub issues separate and cross-li
 | #11 | Duplicate and abandoned registrations only |
 | #12 | Pending registration visibility in Registration Management |
 | #13 | Backend enforcement of LIMITED profile updates |
+
+### Issue History and Current Policy
+
+The observed account states recorded in the original descriptions of Issues #12 and #13 represent the behaviour observed when those issues were reported.
+
+They must not override the current approved policy in this specification.
+
+The current policy baseline for an eligible user awaiting registration review is:
+
+- Registration status: `UNDER_REVIEW`
+- Account status: `ACTIVE`
+- Access level: `LIMITED`
+
+Such users may update only Date of Birth, Gender, Marital Status and Employment Status.
+
+Issue implementation and acceptance criteria must be reconciled with this current policy before implementation is considered complete.
 
 These issues must not be expanded into one omnibus issue.
 
