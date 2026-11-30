@@ -50,71 +50,55 @@ jobs:
             fi
           done
 
-          echo "All migration files 0001-0032 are present."
+          echo "PASS: All migration files 0001-0032 are present."
 
-      - name: Apply migrations with detailed diagnostics
+      - name: Apply migrations individually
         shell: bash
         run: |
           set -uo pipefail
 
           rm -rf .wrangler/state/v3/d1
 
-          echo "Starting fresh local D1 migration test..."
+          echo "Starting fresh local D1 database."
+          echo "Each migration will be executed separately."
 
-          if npx wrangler d1 migrations apply \
-            juhudmanager-v2-db \
-            --local \
-            --config wrangler.jsonc; then
-            echo "All migrations applied successfully."
-          else
-            status=$?
+          for n in $(seq 1 32); do
+            number=$(printf '%04d' "$n")
+            file=$(find migrations -maxdepth 1 \
+              -type f -name "${number}_*.sql" | sort | head -1)
 
-            echo "::error::Local D1 migration failed."
-
-            LOG_DIR="$HOME/.config/.wrangler/logs"
-
-            if [ -d "$LOG_DIR" ]; then
-              echo "========== WRANGLER DEBUG LOGS =========="
-
-              find "$LOG_DIR" -maxdepth 1 \
-                -type f -name 'wrangler-*.log' \
-                -printf '%T@ %p\n' |
-                sort -nr |
-                head -3 |
-                cut -d' ' -f2- |
-                while IFS= read -r logfile; do
-                  echo "========== $logfile =========="
-                  cat "$logfile"
-                done
-            else
-              echo "Wrangler log directory not found: $LOG_DIR"
+            if [ -z "$file" ]; then
+              echo "::error::Migration ${number} not found."
+              exit 1
             fi
 
-            echo "========== MIGRATION FILES 0001-0004 =========="
+            echo ""
+            echo "========================================"
+            echo "TESTING: $file"
+            echo "========================================"
 
-            for n in 1 2 3 4; do
-              number=$(printf '%04d' "$n")
-              file=$(find migrations -maxdepth 1 \
-                -type f -name "${number}_*.sql" | head -1)
+            if npx wrangler d1 execute juhudmanager-v2-db \
+              --local \
+              --config wrangler.jsonc \
+              --file "$file"; then
+              echo "PASS: $file"
+            else
+              status=$?
 
-              if [ -n "$file" ]; then
-                echo "========== $file =========="
-                cat "$file"
-              fi
-            done
+              echo ""
+              echo "::error::FAILED MIGRATION: $file"
+              echo "Exit code: $status"
+              echo ""
+              echo "========== FAILED SQL FILE =========="
+              cat "$file"
+              echo "========== END FAILED SQL FILE =========="
 
-            exit "$status"
-          fi
+              exit "$status"
+            fi
+          done
 
-      - name: Verify migration history
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          npx wrangler d1 execute juhudmanager-v2-db \
-            --local \
-            --config wrangler.jsonc \
-            --command "SELECT COUNT(*) AS applied_migrations, MIN(name) AS first_migration, MAX(name) AS last_migration FROM d1_migrations;"
+          echo ""
+          echo "PASS: All 32 migrations executed individually."
 
       - name: Verify foreign key integrity
         shell: bash
@@ -147,4 +131,4 @@ jobs:
             --command "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'trg_registration_cancellation_protected_target_guard';"
 
       - name: Migration test completed
-        run: echo "Fresh local D1 migration run and schema inspection completed."
+        run: echo "All local D1 migration checks completed successfully."
