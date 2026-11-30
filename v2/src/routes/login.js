@@ -7,7 +7,8 @@ import {
 } from "../lib/rate-limit.js";
 
 import {
-  authenticatePasswordLogin
+  authenticatePasswordLogin,
+  authenticateMethodBPasswordLogin
 } from "../auth/login.js";
 
 import {
@@ -24,6 +25,18 @@ const IP_RATE_LIMIT = {
 
 const IDENTITY_RATE_LIMIT = {
   scope: "PASSWORD_LOGIN_IDENTITY",
+  limit: 5,
+  windowSeconds: 900
+};
+
+const METHOD_B_IP_RATE_LIMIT = {
+  scope: "METHOD_B_PASSWORD_LOGIN",
+  limit: 10,
+  windowSeconds: 900
+};
+
+const METHOD_B_IDENTITY_RATE_LIMIT = {
+  scope: "METHOD_B_LOGIN_IDENTITY",
   limit: 5,
   windowSeconds: 900
 };
@@ -154,7 +167,7 @@ async function readJson(request) {
   }
 }
 
-function validateLoginBody(body) {
+function validateEmailLoginBody(body) {
   return Boolean(
     body &&
     typeof body.email === "string" &&
@@ -165,32 +178,63 @@ function validateLoginBody(body) {
   );
 }
 
-function getIdentityRateLimitKey(body) {
+function validateMethodBLoginBody(body) {
+  return Boolean(
+    body &&
+    typeof body.registrationCountryId === "string" &&
+    /^[A-Za-z]{2}$/.test(body.registrationCountryId.trim()) &&
+    typeof body.countryCode === "string" &&
+    /^[A-Za-z]{2}$/.test(body.countryCode.trim()) &&
+    typeof body.nationalId === "string" &&
+    body.nationalId.trim() &&
+    body.nationalId.trim().length <= 100 &&
+    typeof body.password === "string"
+  );
+}
+
+function getEmailIdentityRateLimitKey(body) {
   return body.email.trim().toLowerCase();
 }
 
-/**
- * Handle email and password login.
- *
- * POST /auth/login/password
- *
- * Request:
- * {
- *   email: "...",
- *   password: "...",
- *   deviceName: "...",
- *   deviceType: "MOBILE" | "TABLET" | "DESKTOP" | "OTHER"
- * }
- */
-export async function handleLoginRequest(request, env, url) {
-  if (
-    url.pathname !== "/auth/login/password" ||
-    request.method !== "POST"
-  ) {
-    return null;
-  }
+function getMethodBIdentityRateLimitKey(body) {
+  return [
+    "METHOD_B",
+    body.registrationCountryId.trim().toUpperCase(),
+    body.countryCode.trim().toUpperCase(),
+    body.nationalId.trim().toUpperCase()
+  ].join(":");
+}
 
-  // Layer 1: every request counts towards the IP limit.
+async function createLoginSession({
+  request,
+  env,
+  body,
+  authentication
+}) {
+  const session = await createSession({
+    db: env.DB,
+    env,
+    userId: authentication.userId,
+    request,
+    deviceName: body.deviceName,
+    deviceType: body.deviceType || "OTHER"
+  });
+
+  return json({
+    ok: true,
+    userId: session.userId,
+    sessionId: session.sessionId,
+    accessToken: session.token,
+    tokenType: session.tokenType,
+    expiresAt: session.expiresAt,
+    inactivityDays: session.inactivityDays,
+    registrationStatus: authentication.registrationStatus,
+    accountStatus: authentication.accountStatus,
+    accessLevel: authentication.accessLevel
+  });
+}
+
+async function handleEmailPasswordLogin(request, env) {
   const ipLimited = await enforceRequestLimit(
     request,
     env,
@@ -209,7 +253,7 @@ export async function handleLoginRequest(request, env, url) {
     return errorResponse(error);
   }
 
-  if (!validateLoginBody(body)) {
+  if (!validateEmailLoginBody(body)) {
     return json({
       error: "A valid email and password are required."
     }, 400);
@@ -217,10 +261,9 @@ export async function handleLoginRequest(request, env, url) {
 
   const identityLimitOptions = {
     ...IDENTITY_RATE_LIMIT,
-    key: getIdentityRateLimitKey(body)
+    key: getEmailIdentityRateLimitKey(body)
   };
 
-  // Layer 2: check failed-attempt counter without incrementing.
   const identityLimited = await checkIdentityLimit(
     request,
     env,
@@ -242,7 +285,6 @@ export async function handleLoginRequest(request, env, url) {
       request
     });
   } catch (error) {
-    // Only failed authentication increments the identity counter.
     if (error?.status === 401) {
       const failedAttempt = await enforceRequestLimit(
         request,
@@ -259,28 +301,116 @@ export async function handleLoginRequest(request, env, url) {
   }
 
   try {
-    const session = await createSession({
-      db: env.DB,
-      env,
-      userId: authentication.userId,
+    return await createLoginSession({
       request,
-      deviceName: body.deviceName,
-      deviceType: body.deviceType || "OTHER"
-    });
-
-    return json({
-      ok: true,
-      userId: session.userId,
-      sessionId: session.sessionId,
-      accessToken: session.token,
-      tokenType: session.tokenType,
-      expiresAt: session.expiresAt,
-      inactivityDays: session.inactivityDays,
-      registrationStatus: authentication.registrationStatus,
-      accountStatus: authentication.accountStatus,
-      accessLevel: authentication.accessLevel
+      env,
+      body,
+      authentication
     });
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+async function handleMethodBPasswordLogin(request, env) {
+  const ipLimited = await enforceRequestLimit(
+    request,
+    env,
+    METHOD_B_IP_RATE_LIMIT
+  );
+
+  if (ipLimited) {
+    return ipLimited;
+  }
+
+  let body;
+
+  try {
+    body = await readJson(request);
+  } catch (error) {
+    return errorResponse(error);
+  }
+
+  if (!validateMethodBLoginBody(body)) {
+    return json({
+      error: "Registration country, National ID issuer country, National ID and password are required."
+    }, 400);
+  }
+
+  const identityLimitOptions = {
+    ...METHOD_B_IDENTITY_RATE_LIMIT,
+    key: getMethodBIdentityRateLimitKey(body)
+  };
+
+  const identityLimited = await checkIdentityLimit(
+    request,
+    env,
+    identityLimitOptions
+  );
+
+  if (identityLimited) {
+    return identityLimited;
+  }
+
+  let authentication;
+
+  try {
+    authentication = await authenticateMethodBPasswordLogin({
+      db: env.DB,
+      env,
+      registrationCountryId: body.registrationCountryId,
+      countryCode: body.countryCode,
+      nationalId: body.nationalId,
+      password: body.password,
+      request
+    });
+  } catch (error) {
+    if (error?.status === 401) {
+      const failedAttempt = await enforceRequestLimit(
+        request,
+        env,
+        identityLimitOptions
+      );
+
+      if (failedAttempt) {
+        return failedAttempt;
+      }
+    }
+
+    return errorResponse(error);
+  }
+
+  try {
+    return await createLoginSession({
+      request,
+      env,
+      body,
+      authentication
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+/**
+ * POST /auth/login/password
+ * Email + password login.
+ *
+ * POST /auth/login/method-b
+ * Registration country + issuer country + National ID + password.
+ */
+export async function handleLoginRequest(request, env, url) {
+  if (request.method !== "POST") {
+    return null;
+  }
+
+  if (url.pathname === "/auth/login/password") {
+    return handleEmailPasswordLogin(request, env);
+  }
+
+  if (url.pathname === "/auth/login/method-b") {
+    return handleMethodBPasswordLogin(request, env);
+  }
+
+  return null;
 }
