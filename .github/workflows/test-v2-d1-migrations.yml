@@ -1,0 +1,107 @@
+
+name: Test JuhudManager V2 D1 Migrations
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: juhudmanager-v2-local-migration-tests
+  cancel-in-progress: false
+
+jobs:
+  test-migrations:
+    name: Test all V2 migrations on local D1
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: v2
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify migration sequence
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for number in $(seq -w 1 32); do
+            count=$(find migrations -maxdepth 1 \
+              -type f -name "${number}_*.sql" | wc -l)
+
+            if [ "$count" -ne 1 ]; then
+              echo "::error::Expected exactly one migration ${number}"
+              exit 1
+            fi
+          done
+
+          echo "All migration files 0001-0032 are present."
+
+      - name: Apply migrations to fresh local D1
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf .wrangler/state/v3/d1
+
+          npx wrangler d1 migrations apply \
+            juhudmanager-v2-db \
+            --local \
+            --config wrangler.jsonc
+
+      - name: Verify migration history
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npx wrangler d1 execute juhudmanager-v2-db \
+            --local \
+            --config wrangler.jsonc \
+            --command "SELECT COUNT(*) AS applied_migrations, MIN(name) AS first_migration, MAX(name) AS last_migration FROM d1_migrations;"
+
+      - name: Verify foreign key integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npx wrangler d1 execute juhudmanager-v2-db \
+            --local \
+            --config wrangler.jsonc \
+            --command "PRAGMA foreign_key_check;"
+
+      - name: Verify registration schema objects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npx wrangler d1 execute juhudmanager-v2-db \
+            --local \
+            --config wrangler.jsonc \
+            --command "SELECT type, name FROM sqlite_schema WHERE name LIKE '%registration%' OR name LIKE '%method_b%' OR name LIKE '%cancellation%' ORDER BY type, name;"
+
+      - name: Verify cancellation protection trigger
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          npx wrangler d1 execute juhudmanager-v2-db \
+            --local \
+            --config wrangler.jsonc \
+            --command "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'trg_registration_cancellation_protected_target_guard';"
+
+      - name: Migration test completed
+        run: echo "Fresh local D1 migration run and schema inspection completed."
