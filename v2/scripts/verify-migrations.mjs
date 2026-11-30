@@ -264,7 +264,7 @@ try {
       account_status
     )
     VALUES (?, ?, NULL, 'DISABLED')
-  `).run(actorId);
+  `).run(actorId, "Test Super Admin Actor");
 
   db.prepare(`
     INSERT INTO user_roles (user_id, role_id)
@@ -302,7 +302,7 @@ try {
         account_status
       )
       VALUES (?, ?, NULL, 'DISABLED')
-    `).run(userId);
+    `).run(userId, 'Test User ${userId}');
 
     insertReview.run(userId);
   }
