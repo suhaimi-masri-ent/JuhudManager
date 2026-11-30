@@ -52,10 +52,17 @@ jobs:
 
           echo "PASS: All migration files 0001-0032 are present."
 
-      - name: Apply migrations individually
+      - name: Run SQLite migration and behavioral tests
         shell: bash
         run: |
-          set -uo pipefail
+          set -euo pipefail
+
+          node scripts/verify-migrations.mjs
+
+      - name: Apply migrations individually to local D1
+        shell: bash
+        run: |
+          set -euo pipefail
 
           rm -rf .wrangler/state/v3/d1
 
@@ -77,18 +84,13 @@ jobs:
             echo "TESTING: $file"
             echo "========================================"
 
-            # Migration 0009 references the designated
-            # bootstrap owner, so prepare a local fixture.
             if [ "$n" -eq 9 ]; then
               echo "Preparing local bootstrap owner fixture..."
 
-              if ! npx wrangler d1 execute juhudmanager-v2-db \
+              npx wrangler d1 execute juhudmanager-v2-db \
                 --local \
                 --config wrangler.jsonc \
-                --command "INSERT INTO users (user_id, full_name, email, account_status) VALUES ('6b3b4088-7e19-4efc-a942-387c7880460c', 'JUHUD MANAGER', 'al.masri.ent@gmail.com', 'DISABLED');"; then
-                echo "::error::Failed to prepare local bootstrap fixture."
-                exit 1
-              fi
+                --command "INSERT INTO users (user_id, full_name, email, account_status) VALUES ('6b3b4088-7e19-4efc-a942-387c7880460c', 'JUHUD MANAGER', 'al.masri.ent@gmail.com', 'DISABLED');"
 
               echo "PASS: Local bootstrap owner fixture prepared."
             fi
