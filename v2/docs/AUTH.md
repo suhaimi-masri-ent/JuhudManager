@@ -1,65 +1,89 @@
-
 # JUHUDMANAGER V2 — AUTHENTICATION & USER REGISTRATION SPECIFICATION
 
-**Document ID:** JMV2-AUTH-001  
-**Version:** 1.3 — Registration and Authentication Alignment  
-**Status:** WORKING BASELINE  
-**Last Updated:** 29 November 2026  
+**Document ID:** JMV2-AUTH-001
+**Version:** 1.4 — Registration Policy Consolidation
+**Status:** APPROVED POLICY BASELINE — IMPLEMENTATION PENDING VERIFICATION
+**Last Updated:** 1 December 2026
 **Repository Path:** `v2/docs/AUTH.md`
 
 ---
 
 ## 1. Purpose
 
-Dokumen ini menetapkan asas pengesahan pengguna, pendaftaran akaun, identiti login, OTP, kata laluan, sesi dan pemulihan akaun bagi JuhudManager V2.
+Dokumen ini menetapkan polisi dan keperluan bagi:
+
+- User registration;
+- Authentication;
+- Identity verification;
+- Login;
+- Password and credential management;
+- OTP;
+- Registration lifecycle;
+- Admin-assisted registration;
+- Account recovery;
+- Session management;
+- Identity conflict;
+- Account status and access eligibility.
 
 Authentication bertanggungjawab mengesahkan identiti pengguna dan mengurus sesi.
 
-Authorization pula menentukan tindakan yang boleh dilakukan berdasarkan role, access level, skop organisasi dan hubungan pengguna dengan rekod.
+Authorization menentukan tindakan yang boleh dilakukan berdasarkan role, account status, access level, skop organisasi dan hubungan pengguna dengan rekod.
 
-Kedua-duanya mesti dilaksanakan secara berasingan.
+Authentication dan authorization mesti dilaksanakan secara berasingan.
 
-Dokumen ini juga menetapkan hubungan antara registration lifecycle, pengesahan identiti, kelulusan Admin dan akses pengguna sebelum kelulusan penuh.
+Dokumen ini menetapkan dua kaedah pendaftaran utama:
+
+- Method A — Registration with Email;
+- Method B — Registration without Verified Email.
+
+Kedua-dua kaedah mesti menyokong prinsip satu individu satu User ID.
+
+---
 
 ## 2. Core Principles
 
 1. Seorang individu mempunyai satu `user_id` utama.
 2. Seseorang boleh mempunyai lebih daripada satu identiti login yang sah.
-3. Identiti yang sama tidak boleh digunakan untuk mewujudkan akaun kedua secara automatik.
-4. Pertindihan tuntutan identiti mesti melalui proses semakan, bukan keutamaan berdasarkan siapa mendaftar dahulu.
+3. Identiti yang sama tidak boleh menghasilkan akaun kedua.
+4. Pertindihan identiti mesti melalui proses semakan.
 5. Authentication dan Ahbab Profile ialah komponen berasingan.
-6. Role, account status, registration status dan access level ialah konsep berasingan.
+6. Registration status, account status, role dan access level ialah konsep berasingan.
 7. Pengesahan identiti tidak memberikan role atau kelayakan penyertaan secara automatik.
-8. Akaun yang belum mendapat kelulusan tidak menerima akses operasi secara automatik.
-9. Pengguna yang layak boleh diberikan akses `LIMITED` sementara menunggu proses kelulusan.
-10. Akses `LIMITED` hanya membenarkan pengguna melihat dan mengemas kini profil asas sendiri seperti yang ditetapkan dalam UAC.
-11. Semua tindakan sensitif perlu mempunyai audit trail.
-12. Data identiti dan credential mesti dilindungi.
-13. Admin tidak boleh melihat kata laluan tetap pengguna.
-14. Password Reset tidak boleh digunakan untuk mengubah status akaun atau memintas proses pengaktifan semula.
-15. Pemulihan credential dan pemulihan status akaun ialah dua proses yang berasingan.
-16. Expiry pendaftaran tidak bermaksud semua tuntutan identiti boleh dilepaskan secara automatik.
-17. Tiada proses cleanup boleh memadam sejarah audit atau identiti tanpa workflow yang dibenarkan.
+8. Kelulusan pendaftaran tidak memberikan Super Admin atau Country Admin secara automatik.
+9. Pengguna yang belum mendapat kelulusan penuh tidak menerima akses operasi secara automatik.
+10. Pengguna yang memenuhi syarat boleh diberikan akses LIMITED.
+11. LIMITED bukan role.
+12. Backend/API mesti menguatkuasakan authorization.
+13. Admin tidak boleh mengetahui password tetap pengguna.
+14. Password recovery dan account reactivation ialah proses berasingan.
+15. Registration expiry tidak bermaksud semua identity claims dilepaskan secara automatik.
+16. Semua tindakan sensitif mesti mempunyai audit trail.
+17. Data identiti dan credential mesti dilindungi.
+18. Tiada cleanup boleh memadam sejarah audit atau identiti tanpa workflow yang dibenarkan.
+19. Email dan telefon bukan syarat universal untuk memiliki akaun JuhudManager.
+20. Pengguna Method B mesti boleh terus menggunakan akaun tanpa email atau nombor telefon.
+
+---
 
 ## 3. User Account and Identity
 
 ### 3.1 User Account
 
-Setiap individu mempunyai satu rekod akaun utama dengan `user_id` yang unik.
+Setiap individu mempunyai satu rekod akaun utama dengan `user_id` unik.
 
 Rekod akaun menjadi rujukan kepada:
 
-- identiti login;
-- credential;
-- sesi;
-- profil Ahbab;
-- role;
-- hubungan organisasi;
+- Identiti login;
+- Credential;
+- Session;
+- Ahbab Profile;
+- Role;
+- Hubungan organisasi;
 - Jemaah Membership;
 - Takaza Participation;
-- sejarah dan audit.
+- Sejarah dan audit.
 
-Pendaftaran baharu tidak boleh menghasilkan akaun kedua hanya kerana pengguna menghantar semula borang atau mengalami kegagalan rangkaian.
+Pendaftaran berulang, retry atau kegagalan rangkaian tidak boleh menghasilkan akaun kedua.
 
 ### 3.2 Identity Types
 
@@ -70,36 +94,38 @@ Jenis identiti yang perlu disokong:
 - `WHATSAPP`
 - `PASSPORT`
 
-Identiti ini tidak semestinya mempunyai kaedah pengesahan yang sama.
+Kewujudan rekod identiti tidak bermaksud identiti tersebut telah disahkan.
 
-Kewujudan rekod identiti tidak bermaksud identiti tersebut telah disahkan atau layak digunakan untuk login.
+Setiap jenis identiti mempunyai proses pengesahan tersendiri.
 
-### 3.3 Identity Uniqueness and Conflicts
+### 3.3 Identity Uniqueness
 
-Peraturan asas:
+Peraturan:
 
 - National ID dikenal pasti mengikut jenis identiti dan negara pengeluar.
 - Passport dikenal pasti mengikut jenis identiti dan negara pengeluar.
-- E-mel dikenal pasti secara global selepas normalisasi.
+- Email dikenal pasti secara global selepas normalisasi.
 - WhatsApp dikenal pasti secara global menggunakan format E.164.
+- Satu identity claim tidak boleh diikat kepada dua akaun aktif secara senyap.
 
-Sistem mesti menghalang penggunaan identiti yang telah terikat kepada akaun lain untuk mewujudkan akaun baharu secara senyap.
+Sistem mesti menghalang penggunaan identiti yang telah terikat kepada akaun lain untuk mewujudkan akaun baharu.
 
-Walau bagaimanapun, sistem tidak boleh menganggap pendaftar terawal sebagai pemilik sah secara automatik.
+### 3.4 Identity Conflict
 
-Jika terdapat pertindihan National ID atau WhatsApp:
+Jika berlaku pertindihan identiti:
 
 1. Tandakan kes sebagai identity conflict.
-2. Elakkan pengikatan identiti yang dipertikaikan kepada akaun baharu secara automatik.
-3. Jangan membatalkan atau memindahkan identiti sedia ada tanpa proses yang dibenarkan.
-4. Rujuk kes kepada Admin yang mempunyai kuasa dan skop berkaitan.
-5. Admin perlu membuat semakan berdasarkan bukti yang sesuai.
-6. Keputusan, sebab, pelaksana dan masa tindakan mesti direkodkan.
-7. Pengguna tidak boleh melihat maklumat peribadi atau butiran akaun pihak lain melalui mesej konflik.
+2. Elakkan pengikatan identiti yang dipertikaikan kepada akaun baharu.
+3. Jangan menganggap pendaftar terawal sebagai pemilik sah secara automatik.
+4. Jangan membatalkan atau memindahkan identiti sedia ada tanpa proses yang dibenarkan.
+5. Rujuk kes kepada Admin yang mempunyai kuasa dan skop berkaitan.
+6. Admin membuat semakan berdasarkan bukti yang sesuai.
+7. Keputusan, sebab, pelaksana dan masa tindakan direkodkan.
+8. Maklumat akaun individu lain tidak boleh didedahkan kepada pemohon.
 
-Sistem tidak boleh mendedahkan sama ada sesuatu National ID, e-mel atau nombor WhatsApp dimiliki oleh individu lain melalui respons yang tidak diperlukan.
+Respons sistem tidak boleh mendedahkan sama ada sesuatu National ID, email atau nombor telefon dimiliki oleh individu lain secara tidak diperlukan.
 
-### 3.4 Identity Status
+### 3.5 Identity Status
 
 Status identiti perlu membezakan keadaan seperti:
 
@@ -108,79 +134,240 @@ Status identiti perlu membezakan keadaan seperti:
 - `VERIFIED`
 - `REVOKED`
 
-Penggunaan status sebenar hendaklah mengikuti schema dan lifecycle yang dilaksanakan.
+Nama dan peralihan status sebenar mesti mengikuti schema dan lifecycle yang dilaksanakan.
 
 Prinsip:
 
-- Identiti `UNVERIFIED` tidak boleh dianggap telah disahkan.
-- Identiti `PENDING` masih menunggu proses pengesahan atau keputusan yang berkaitan.
-- Identiti `VERIFIED` hanya boleh diberikan selepas proses pengesahan yang sah selesai.
-- Identiti `REVOKED` tidak boleh digunakan untuk login atau pengesahan baharu.
-- Perubahan status identiti mesti mengekalkan sejarah dan audit yang berkaitan.
+- UNVERIFIED tidak dianggap telah disahkan.
+- PENDING masih menunggu pengesahan atau keputusan.
+- VERIFIED hanya diberikan selepas proses pengesahan yang sah.
+- REVOKED tidak boleh digunakan untuk login atau pengesahan baharu.
+- Perubahan status mesti mengekalkan sejarah dan audit.
 
-### 3.5 Identity Reservation
+### 3.6 Identity Reservation
 
-Identity reservation digunakan untuk mengelakkan pendaftaran bertindih semasa proses pendaftaran belum selesai.
+Identity reservation mengelakkan pendaftaran bertindih semasa proses pendaftaran belum selesai.
 
 Prinsip:
 
 1. Reservation mempunyai tujuan dan tempoh sah yang jelas.
 2. Reservation tidak membuktikan pemilikan sah identiti.
-3. Reservation yang tamat tempoh tidak semestinya melepaskan semua rekod tuntutan identiti.
-4. Email reservation dan tuntutan National ID/WhatsApp perlu diuruskan mengikut polisi masing-masing.
-5. Pelepasan tuntutan identiti yang dipertikaikan memerlukan workflow yang dibenarkan.
-6. Semua pelepasan mesti mempunyai sebab, actor dan audit trail.
-7. Pendaftaran yang tamat tempoh tidak boleh menyebabkan sejarah identiti dipadam.
+3. Reservation yang tamat tempoh tidak semestinya melepaskan semua identity claims.
+4. Email reservation dan National ID/WhatsApp claims diuruskan mengikut polisi masing-masing.
+5. Pelepasan identity claim yang dipertikaikan memerlukan workflow yang dibenarkan.
+6. Semua pelepasan mempunyai sebab, actor dan audit trail.
+7. Registration expiry tidak menyebabkan sejarah identiti dipadam.
 
-## 4. Registration
+---
 
-### 4.1 Approved Self-Registration Methods
+## 4. Registration Policy
 
-JuhudManager V2 mesti menyokong dua kaedah pendaftaran kendiri.
+JuhudManager V2 mesti menyokong dua kaedah pendaftaran.
 
-#### Method A — Registration with Email
+### 4.1 Method A — Registration with Email
 
-Untuk individu yang mempunyai e-mel:
+Method A digunakan oleh individu yang mempunyai email yang boleh diakses dan disahkan.
 
-- E-mel ialah identiti awal yang digunakan untuk pendaftaran.
-- Pengguna boleh memulakan pendaftaran menggunakan e-mel tanpa diwajibkan mengisi National ID atau WhatsApp pada peringkat awal.
-- E-mel perlu disahkan melalui OTP.
-- National ID dan WhatsApp boleh ditambah kemudian melalui proses pengesahan identiti yang dibenarkan.
-- Sistem tidak boleh mewajibkan National ID dan WhatsApp sebagai syarat untuk memulakan pendaftaran Method A.
-- Pengesahan e-mel tidak secara automatik mengesahkan National ID atau WhatsApp.
-- Pengesahan e-mel tidak secara automatik memberikan role Admin atau Super Admin.
+Email ialah identiti awal untuk memulakan pendaftaran.
 
-#### Method B — Registration without Email and WhatsApp
+Keperluan:
 
-Untuk individu yang tidak mempunyai e-mel dan WhatsApp:
+1. Pengguna boleh memulakan pendaftaran menggunakan email.
+2. Email mesti disahkan melalui OTP.
+3. National ID tidak diwajibkan pada peringkat awal pendaftaran.
+4. WhatsApp tidak diwajibkan pada peringkat awal pendaftaran.
+5. National ID boleh ditambah kemudian melalui workflow pengesahan identiti.
+6. WhatsApp boleh ditambah kemudian melalui workflow pengesahan nombor.
+7. Pengesahan email tidak secara automatik mengesahkan National ID atau WhatsApp.
+8. Pengesahan email tidak memberikan role Admin atau Super Admin.
+9. Satu email yang telah terikat kepada akaun lain tidak boleh digunakan untuk menghasilkan akaun kedua.
+10. Pengguna boleh menyambung registration draft yang masih sah.
 
-- Pengguna boleh mendaftar menggunakan National ID dan kata laluan.
-- National ID digunakan sebagai identiti pendaftaran dan login mengikut polisi yang diluluskan.
-- Sistem tidak boleh mewajibkan e-mel atau WhatsApp untuk memulakan Method B.
-- Identiti National ID perlu melalui pengesahan Admin.
-- Akaun mesti melalui proses semakan dan kelulusan Admin sebelum menerima akses `FULL`.
-- Credential pengguna mesti dilindungi dan Admin tidak boleh mengetahui kata laluan tetap pengguna.
-- Sebarang kaedah komunikasi atau notifikasi alternatif perlu ditentukan melalui spesifikasi berasingan.
+Method A tidak boleh mewajibkan pengguna mempunyai nombor telefon atau WhatsApp.
 
-#### Common Requirements
+### 4.2 Method B — Registration without Verified Email
+
+Method B disediakan untuk individu yang tidak mempunyai email yang boleh digunakan atau disahkan.
+
+Method B boleh digunakan oleh:
+
+- Individu yang tidak mempunyai email dan nombor telefon;
+- Individu yang mempunyai nombor telefon tetapi tiada email;
+- Individu yang tidak boleh menggunakan email untuk pengesahan.
+
+Nombor telefon atau WhatsApp bukan syarat untuk memulakan Method B.
+
+Email dan nombor telefon boleh ditambah kemudian secara pilihan.
+
+Keperluan:
+
+1. Pengguna boleh memulakan pendaftaran menggunakan National ID.
+2. Pengguna tidak diwajibkan mempunyai email.
+3. Pengguna tidak diwajibkan mempunyai WhatsApp.
+4. National ID mesti dikenal pasti bersama negara pengeluar.
+5. National ID mesti melalui pengesahan identiti manual.
+6. Pengguna menetapkan password sendiri melalui proses yang selamat.
+7. Admin tidak boleh melihat atau mengetahui password pengguna.
+8. Permohonan mesti melalui proses semakan dan kelulusan.
+9. Pengguna tidak menerima akses operasi penuh sebelum kelulusan yang diperlukan.
+10. Pengguna boleh menggunakan akaun tanpa menambah email atau nombor telefon.
+11. Pengguna boleh menambah email atau nombor telefon kemudian secara pilihan.
+12. Penambahan identiti baharu mesti melalui proses pengesahan yang sesuai.
+
+### 4.3 Method A and Method B Selection
+
+Sistem mesti menyediakan pilihan yang mudah difahami.
+
+Pemilihan kaedah tidak boleh menyebabkan pengguna kehilangan registration draft sedia ada.
+
+Sistem mesti mengelakkan:
+
+- Duplicate registration;
+- Duplicate User ID;
+- Duplicate National ID claim;
+- Duplicate email claim;
+- Duplicate WhatsApp claim;
+- Identity claim yang bercanggah.
+
+Jika pengguna tersalah memilih kaedah, sistem perlu menyediakan proses pembetulan atau bantuan yang tidak menghasilkan akaun kedua.
+
+### 4.4 Common Registration Requirements
 
 Kedua-dua kaedah mesti:
 
-1. mewujudkan atau menyambung kepada satu rekod pendaftaran yang betul;
-2. menyemak pertindihan identiti;
-3. mengelakkan penciptaan akaun pendua;
-4. menyimpan status pendaftaran dan status akaun secara berasingan;
-5. memaparkan kemajuan pendaftaran yang sesuai;
-6. membenarkan pengguna menyambung pendaftaran yang belum selesai jika layak;
-7. mengekalkan audit trail;
-8. menguatkuasakan privacy dan rate limiting;
-9. menghalang akses operasi sebelum kelulusan yang diperlukan.
+1. Menyemak pendaftaran sedia ada sebelum mencipta rekod baharu.
+2. Mengelakkan penciptaan akaun pendua.
+3. Menyemak identity conflict.
+4. Menyimpan registration status secara berasingan daripada account status.
+5. Menyimpan access level secara berasingan daripada role.
+6. Memaparkan kemajuan pendaftaran.
+7. Menyediakan registration recovery apabila layak.
+8. Menyimpan audit trail.
+9. Menguatkuasakan rate limiting.
+10. Melindungi data identiti.
+11. Menghalang akses operasi sebelum kelulusan yang diperlukan.
 
-### 4.2 Registration Status
+---
 
-Status pendaftaran perlu dibezakan daripada status akaun dan access level.
+## 5. Method B — Identity Verification
 
-Contoh status pendaftaran:
+### 5.1 Approved Verification Methods
+
+Method B menyokong dua kaedah pengesahan:
+
+**A. Face-to-Face Verification**
+
+Pengguna hadir kepada Country Admin atau pegawai pendaftaran yang dilantik secara rasmi.
+
+Proses:
+
+1. Pengguna menunjukkan dokumen pengenalan rasmi yang asal.
+2. Pegawai menyemak identiti dan negara pengeluar.
+3. Pegawai membandingkan maklumat permohonan dengan dokumen.
+4. Pegawai merekodkan kaedah dan keputusan semakan.
+5. Jika perlu, kes dirujuk kepada Country Admin.
+6. Keputusan pengesahan direkodkan dalam Audit Trail.
+
+**B. Remote Verification**
+
+Pengesahan jarak jauh boleh menggunakan:
+
+- Video langsung; atau
+- Penghantaran video dan bukti identiti untuk semakan.
+
+Semua kaedah tertakluk kepada semakan Admin yang diberi kuasa.
+
+Remote verification requirements:
+
+1. Pengguna menunjukkan dokumen pengenalan yang sah.
+2. Pegawai membuat semakan identiti secara manual.
+3. Video atau bukti yang dihantar tidak boleh menghasilkan kelulusan automatik.
+4. Bukti yang tidak mencukupi mesti menyebabkan permohonan ditangguhkan atau memerlukan pengesahan tambahan.
+5. Keputusan mesti direkodkan.
+6. Kaedah pengesahan mesti direkodkan.
+7. Pegawai yang menyemak mesti dikenal pasti.
+8. Tiada automated facial recognition dijadikan bukti tunggal pengesahan.
+9. Rakaman video tidak disimpan secara automatik tanpa dasar penyimpanan yang diluluskan.
+
+### 5.2 Authorized Verification Officers
+
+Pihak yang dibenarkan mengendalikan pengesahan Method B:
+
+- Country Admin; atau
+- Pegawai pendaftaran yang dilantik secara rasmi.
+
+Pelantikan pegawai mesti menentukan:
+
+- Identiti pegawai;
+- Negara atau skop organisasi;
+- Kuasa yang diberikan;
+- Tempoh pelantikan;
+- Pihak yang melantik;
+- Tarikh mula dan tamat;
+- Status pelantikan.
+
+Pegawai yang dilantik hanya menerima kuasa yang dinyatakan dalam pelantikan.
+
+Pelantikan sebagai Registration Officer tidak secara automatik memberikan semua kuasa Country Admin.
+
+Jika pegawai diberi kuasa meluluskan permohonan, kuasa kelulusan tersebut mesti dinyatakan secara jelas.
+
+Pegawai tidak boleh meluluskan pendaftaran dirinya sendiri.
+
+### 5.3 Verification and Approval Separation
+
+Pengesahan identiti dan kelulusan pendaftaran ialah dua keputusan berasingan.
+
+Identity verification menentukan sama ada identiti pemohon telah disahkan.
+
+Registration approval menentukan sama ada permohonan boleh diluluskan mengikut polisi dan kuasa yang diberikan.
+
+Sistem mesti merekodkan kedua-dua keputusan secara berasingan.
+
+Jika pengesahan identiti gagal:
+
+- Permohonan tidak boleh diluluskan;
+- Pengguna dimaklumkan tentang tindakan seterusnya;
+- Sebab kegagalan direkodkan;
+- Pengguna boleh melalui proses semakan semula jika dibenarkan.
+
+### 5.4 Password Establishment for Method B
+
+Password mesti ditetapkan sendiri oleh pengguna.
+
+Admin tidak boleh:
+
+- Menetapkan password kekal pengguna;
+- Melihat password;
+- Menyimpan password plaintext;
+- Menghantar password melalui mesej;
+- Menggunakan password Admin sebagai password pengguna.
+
+Untuk pengesahan bersemuka, pengguna menetapkan password melalui skrin atau peranti yang tidak membenarkan Admin melihat input tersebut.
+
+Untuk pengesahan jarak jauh, proses pengaktifan credential mesti memastikan bahawa pengguna yang menetapkan password ialah pemohon yang identitinya telah disahkan.
+
+Jika bukti dihantar secara asynchronous dan pengguna tidak mempunyai email atau telefon, sistem mesti menyediakan sesi susulan yang selamat untuk menyelesaikan penetapan credential.
+
+Penghantaran gambar atau video semata-mata tidak boleh memberikan akses akaun secara automatik.
+
+### 5.5 Method B Notifications
+
+Pengguna Method B boleh menggunakan sistem tanpa email dan nombor telefon.
+
+Notifikasi dan status permohonan mesti boleh diperiksa melalui portal selepas pengguna mempunyai credential yang sah.
+
+Sebelum credential tersedia, sistem perlu menyediakan nombor rujukan permohonan dan proses susulan yang sesuai.
+
+Sistem tidak boleh menganggap email atau SMS sebagai satu-satunya saluran untuk menyampaikan keputusan Method B.
+
+---
+
+## 6. Registration Status
+
+Registration status berbeza daripada account status dan access level.
+
+Contoh status yang perlu diselaraskan dengan schema:
 
 - `AWAITING_EMAIL_VERIFICATION`
 - `PENDING_REVIEW`
@@ -189,298 +376,253 @@ Contoh status pendaftaran:
 - `EXPIRED`
 - `CANCELLED`
 
-Nama dan peralihan status sebenar hendaklah mengikuti schema serta lifecycle yang diluluskan.
+Nama dan peralihan status sebenar mesti mengikuti schema dan lifecycle yang diluluskan.
 
 Peraturan:
 
-- `EXPIRED` bermaksud tempoh pendaftaran yang ditetapkan telah tamat.
-- `CANCELLED` bermaksud pendaftaran dibatalkan melalui proses yang dibenarkan.
-- `REJECTED` bermaksud permohonan tidak diluluskan selepas semakan.
-- `APPROVED` bermaksud proses kelulusan yang berkaitan telah selesai.
-- Status ini tidak boleh disamakan dengan `ACTIVE`, `DISABLED` atau `SUSPENDED`.
+- EXPIRED bermaksud tempoh pendaftaran tamat.
+- CANCELLED bermaksud pendaftaran dibatalkan melalui proses dibenarkan.
+- REJECTED bermaksud permohonan tidak diluluskan selepas semakan.
+- APPROVED bermaksud proses kelulusan berkaitan selesai.
+- Status pendaftaran tidak boleh disamakan dengan ACTIVE, DISABLED atau SUSPENDED.
 
-Keputusan pendaftaran oleh Admin mesti direkodkan bersama:
+Keputusan Admin mesti merekodkan:
 
-- Admin ID;
-- masa keputusan;
-- keputusan;
-- sebab atau catatan yang diperlukan;
-- rekod audit berkaitan.
+- Admin atau officer ID;
+- Masa keputusan;
+- Keputusan;
+- Sebab;
+- Kaedah pengesahan;
+- Rujukan bukti;
+- Audit event.
 
-### 4.3 Access Before Approval
+---
 
-Pengguna yang belum mendapat kelulusan penuh boleh diberikan `LIMITED` jika memenuhi syarat keselamatan dan pendaftaran.
+## 7. Access Before Approval
 
-`LIMITED` bukan role.
+Pengguna yang belum mendapat kelulusan penuh boleh diberikan LIMITED jika memenuhi syarat keselamatan dan pendaftaran.
 
-Akses `LIMITED` hanya membenarkan:
+LIMITED bukan role.
 
-- melihat profil asas sendiri;
-- mengemas kini medan profil asas sendiri yang dibenarkan.
+LIMITED hanya membenarkan pengguna:
 
-Medan profil asas yang dibenarkan:
+- Melihat profil asas sendiri;
+- Mengemas kini medan profil asas sendiri yang dibenarkan.
 
-- Full Name;
+Medan yang dibenarkan:
+
 - Date of Birth;
-- Residential Address;
-- Profile Photo.
+- Gender;
+- Marital Status;
+- Employment Status.
 
-Akses `LIMITED` tidak membenarkan:
+LIMITED tidak membenarkan:
 
-- melihat atau mengubah profil pengguna lain;
-- mengubah National ID secara sendiri;
-- mengubah e-mel atau nombor telefon di luar workflow pengesahan berasingan;
-- mengakses Jemaah;
-- mengakses Takaza;
-- mengakses Rekod Amal;
-- mengakses modul operasi;
-- melaksanakan fungsi Admin;
-- mengubah role atau access level;
-- memintas proses semakan atau kelulusan.
+- Melihat atau mengubah profil pengguna lain;
+- Mengubah National ID secara sendiri;
+- Mengubah email atau nombor telefon di luar workflow pengesahan;
+- Mengakses Jemaah;
+- Mengakses Takaza;
+- Mengakses Rekod Amal;
+- Mengakses modul operasi;
+- Melaksanakan fungsi Admin;
+- Mengubah role;
+- Mengubah access level;
+- Memintas proses semakan atau kelulusan.
 
-Backend/API mesti menguatkuasakan sekatan ini. Menyembunyikan menu atau butang pada frontend sahaja tidak mencukupi.
+Backend/API mesti menguatkuasakan semua sekatan ini.
 
-Akaun `DISABLED` atau `SUSPENDED` tidak boleh mendapat akses melalui status `LIMITED`.
+Menyembunyikan menu atau butang pada frontend sahaja tidak mencukupi.
 
-Butiran penuh dirujuk kepada `UAC_MATRIX.md` dan dokumen pengurusan profil.
+Akaun DISABLED atau SUSPENDED tidak boleh mendapat akses melalui LIMITED.
 
-### 4.4 Registration Lifecycle and Resume
+Butiran penuh dirujuk kepada `UAC_MATRIX.md`.
 
-Sistem mesti mengenal pasti pendaftaran yang belum selesai sebelum mewujudkan pendaftaran baharu bagi identiti atau transaksi yang sama.
+---
+
+## 8. Registration Lifecycle and Resume
+
+Sistem mesti mengenal pasti pendaftaran belum selesai sebelum mewujudkan pendaftaran baharu bagi identiti atau transaksi yang sama.
 
 Keperluan:
 
 1. Semak pendaftaran sedia ada sebelum penciptaan rekod baharu.
-2. Jika pendaftaran yang sah dan belum selesai ditemui, arahkan pengguna kepada proses resume yang sesuai.
-3. Jangan menghasilkan akaun atau identity claim pendua melalui submission berulang.
-4. Paparkan status dan langkah seterusnya kepada pengguna.
-5. Maklumat identiti sensitif mesti dipaparkan secara masked.
-6. Resume mesti mengesahkan bahawa pengguna berhak menyambung pendaftaran tersebut.
-7. Resume tidak boleh mendedahkan maklumat akaun individu lain.
+2. Jika pendaftaran yang sah ditemui, arahkan pengguna kepada proses resume.
+3. Jangan menghasilkan akaun atau identity claim pendua.
+4. Paparkan status dan langkah seterusnya.
+5. Maklumat identiti sensitif mesti masked.
+6. Resume mesti mengesahkan kelayakan pengguna.
+7. Resume tidak boleh mendedahkan maklumat akaun pihak lain.
 8. Resume tidak boleh menghidupkan semula pendaftaran yang telah dibatalkan atau ditolak.
-9. Pendaftaran yang telah tamat tempoh perlu mengikuti proses baharu atau proses pemulihan yang dibenarkan.
-10. Retry akibat network failure mesti selamat dan tidak menghasilkan rekod berganda.
+9. Registration yang expired mengikuti proses baharu atau recovery yang dibenarkan.
+10. Retry akibat network failure mesti selamat.
 
 Pengguna tidak boleh dipaksa memulakan pendaftaran baharu apabila pendaftaran sedia ada masih boleh disambung secara sah.
 
-### 4.5 Registration Expiry and Retention
+Method A dan Method B mesti mempunyai mekanisme resume yang sesuai dengan kaedah pengesahan masing-masing.
 
-Tempoh sebelum draft pendaftaran luput secara asas ialah 30 hari. Tempoh ini menentukan jangka hayat draft aktif, bukan tempoh penyimpanan rekod selepas draft luput.
+---
 
-Tempoh luput draft boleh dikonfigurasikan antara 1 hingga 365 hari bagi draft baharu. Tetapan ini menentukan jangka hayat draft aktif dan bukan tempoh penyimpanan rekod selepas draft luput.
+## 9. Registration Expiry and Retention
+
+Tempoh draft registration asas ialah 30 hari.
+
+Tempoh boleh dikonfigurasikan antara 1 hingga 365 hari bagi draft baharu.
+
+Tetapan baharu hanya terpakai kepada draft yang dicipta selepas perubahan berkuat kuasa.
+
+Draft sedia ada mengekalkan expiry yang telah ditetapkan ketika penciptaannya.
 
 Peraturan:
 
-- Tetapan retention baharu hanya terpakai kepada draft yang dicipta selepas perubahan berkuat kuasa.
-- Draft sedia ada mengekalkan expiry yang telah ditetapkan ketika penciptaannya.
-- Expiry perlu direkodkan secara jelas.
-- Cleanup mesti selamat untuk dijalankan berulang kali.
-- Expiry tidak boleh menyebabkan penghapusan audit history.
-- Expiry tidak secara automatik melepaskan tuntutan National ID atau WhatsApp.
-- Email reservation yang telah tamat tempoh boleh dilepaskan mengikut polisi reservation.
-- Pelepasan identiti lain memerlukan proses terkawal dan audit.
+- Expiry mesti direkodkan.
+- Cleanup mesti idempotent.
+- Expiry tidak boleh memadam audit history.
+- Expiry tidak secara automatik melepaskan National ID claim.
+- Expiry tidak secara automatik melepaskan WhatsApp claim.
+- Email reservation boleh dilepaskan mengikut polisi reservation.
+- Identity claim lain memerlukan proses terkawal.
+- Retention OTP, idempotency, audit dan registration record mesti dibezakan.
 
-Retention bagi OTP, idempotency record, audit dan rekod pendaftaran perlu dibezakan mengikut tujuan masing-masing.
+Tempoh penyimpanan rekod selepas draft expired ialah polisi berasingan daripada tempoh draft aktif.
 
-### 4.6 Cancellation and Permanent Removal
+---
 
-Cancellation dan permanent removal ialah dua tindakan berbeza.
+## 10. Cancellation and Permanent Removal
 
-Cancellation ialah tindakan biasa untuk menghentikan pendaftaran yang tidak diteruskan.
+Cancellation dan permanent removal ialah tindakan berbeza.
 
-Permanent removal ialah tindakan khas yang lebih ketat dan tidak boleh digunakan sebagai pengganti cancellation.
+Cancellation menghentikan registration yang tidak diteruskan.
+
+Permanent removal ialah tindakan khas yang memerlukan kuasa lebih ketat.
 
 Prinsip:
 
 - Cancellation mesti direkodkan.
 - Cancellation tidak memadam audit history.
-- Permanent removal memerlukan kuasa khusus, semakan dependency dan pengesahan.
-- Rekod yang tertakluk kepada kewajipan audit atau perlindungan tidak boleh dipadam sewenang-wenangnya.
+- Permanent removal memerlukan kuasa khusus.
+- Dependency checks mesti dilaksanakan.
+- Rekod yang tertakluk kepada kewajipan audit tidak boleh dipadam sewenang-wenangnya.
 - Rekod Super Admin yang dilindungi tidak boleh terjejas.
-- Tiada bulk deletion terhadap production registration data semasa siasatan awal.
-- Tiada direct production database deletion sebagai jalan pintas untuk menyelesaikan konflik identiti.
+- Tiada bulk deletion terhadap production registration data sebagai jalan pintas.
+- Tiada direct production database deletion untuk menyelesaikan identity conflict.
 
-Workflow terperinci dirujuk kepada spesifikasi pengurusan akaun dan Super Admin.
+---
 
-### 4.7 Admin-Assisted Registration
+## 11. Login Methods
 
-Pendaftaran berbantukan Admin perlu disokong sebagai keperluan reka bentuk, khususnya bagi individu yang tidak mempunyai akses kepada e-mel atau WhatsApp.
+Sistem perlu membezakan identiti yang disimpan daripada kaedah login yang telah dilaksanakan.
 
-Kaedah pengesahan, bukti dan proses penuh perlu diperincikan dalam spesifikasi berkaitan.
-
-Prinsip keselamatan:
-
-- Admin tidak boleh mengetahui kata laluan tetap pengguna.
-- Credential sementara tidak boleh menjadi kata laluan kekal yang diketahui Admin.
-- Penetapan credential mesti menggunakan proses yang selamat.
-- Admin mesti mempunyai kuasa dan skop yang sah.
-- Semua tindakan Admin direkodkan.
-- Admin tidak boleh meluluskan dirinya sendiri tanpa kawalan yang ditetapkan.
-- Proses ini tidak boleh memintas semakan identity conflict.
-
-## 5. Login Methods
-
-Sistem perlu membezakan identiti yang disimpan daripada kaedah login yang telah dilaksanakan dan disahkan.
-
-| Identity | Authentication Method | Policy / Status |
+| Identity | Login Method | Policy |
 |---|---|---|
-| Email | Password atau kaedah login yang diluluskan selepas pengesahan e-mel | Kaedah login perlu disahkan melalui implementasi |
-| WhatsApp | OTP | Belum disahkan sebagai login flow lengkap |
-| National ID | Password | Diperlukan bagi Method B; pelaksanaan perlu disahkan |
-| Passport | Password atau kaedah yang diluluskan | PENDING |
+| Email | Email + Password | Untuk Method A selepas email disahkan |
+| National ID | Country + National ID + Password | Untuk Method B selepas proses pengesahan dan kelulusan yang diperlukan |
+| WhatsApp | OTP atau kaedah yang diluluskan | Tidak diwajibkan untuk login |
+| Passport | Belum ditetapkan | PENDING |
 
 Peraturan:
 
 1. Identiti yang belum disahkan tidak boleh digunakan untuk login.
-2. Login mesti mengenal pasti akaun yang betul tanpa menghasilkan akaun baharu.
-3. Satu `user_id` boleh mempunyai beberapa identiti login yang sah.
-4. Identiti yang dipertikaikan tidak boleh digunakan untuk memintas identity conflict.
-5. Login mesti memeriksa account status dan registration/access eligibility.
-6. Login yang berjaya tidak bermaksud pengguna mendapat akses operasi.
-7. Pengguna `LIMITED` hanya menerima akses yang dibenarkan oleh UAC.
-8. Akaun `DISABLED` tidak boleh login.
-9. Akaun `SUSPENDED` tidak boleh login atau menerima sesi dan akses aplikasi biasa. Hanya endpoint semakan atau rayuan yang dibenarkan secara khusus boleh digunakan tanpa membuka akses operasi.
+2. Login mesti mengenal pasti akaun yang betul.
+3. Login tidak boleh menghasilkan akaun baharu.
+4. Satu user_id boleh mempunyai beberapa identiti login yang sah.
+5. Identity conflict tidak boleh dipintas melalui login.
+6. Login mesti memeriksa account status.
+7. Login mesti memeriksa registration/access eligibility.
+8. Login berjaya tidak bermaksud pengguna mendapat akses operasi penuh.
+9. LIMITED hanya menerima akses yang dibenarkan.
+10. DISABLED tidak boleh login.
+11. SUSPENDED tidak boleh menerima sesi atau akses aplikasi biasa.
 
+Login Method B tidak boleh bergantung kepada email atau SMS.
 
-Password tidak diwajibkan untuk semua pengguna secara automatik sehingga polisi login bagi setiap jenis akaun dimuktamadkan.
+---
 
-## 6. Password Policy
+## 12. Password Policy
 
 **Status: AGREED**
 
 - Minimum 12 aksara.
-- Kata laluan disimpan menggunakan algoritma hashing yang sesuai.
+- Password disimpan menggunakan algoritma hashing yang sesuai.
 - Argon2id boleh digunakan jika disokong oleh persekitaran pelaksanaan.
-- Kata laluan plaintext tidak boleh disimpan.
-- Admin tidak boleh melihat kata laluan pengguna.
-- Kata laluan sementara, jika digunakan, mesti melalui proses penetapan yang selamat.
-- Kata laluan tidak boleh dimasukkan dalam log, audit event atau notifikasi.
+- Password plaintext tidak boleh disimpan.
+- Admin tidak boleh melihat password pengguna.
+- Password sementara, jika digunakan, mesti melalui proses penetapan yang selamat.
+- Password tidak boleh dimasukkan dalam log, audit event atau notifikasi.
 
-### 6.1 Password Change
+### 12.1 Password Change
 
-Perubahan kata laluan mesti:
+Perubahan password mesti:
 
-- mengesahkan pengguna yang membuat permintaan;
-- menyimpan hash baharu;
-- membatalkan sesi atau token yang perlu dibatalkan;
-- merekodkan tindakan keselamatan;
-- tidak mendedahkan kata laluan lama atau baharu dalam log.
+- Mengesahkan pengguna yang membuat permintaan;
+- Menyimpan hash baharu;
+- Membatalkan sesi atau token yang perlu dibatalkan;
+- Merekodkan tindakan keselamatan;
+- Tidak mendedahkan password lama atau baharu dalam log.
 
-Perubahan kata laluan tidak mengubah account status, registration status, role atau access level.
+Perubahan password tidak mengubah account status, registration status, role atau access level.
 
-### 6.2 Password Reset / Forgot Password
+### 12.2 Password Reset — Method A
 
 **Status: REQUIRED — NOT IMPLEMENTED**
 
-Password Reset / Forgot Password ialah fungsi wajib dalam JuhudManager V2 tetapi belum dilaksanakan.
+Method A Password Reset menggunakan email berdaftar dan disahkan.
 
-Fungsi ini hendaklah tersedia melalui aliran pemulihan kendiri menggunakan e-mel yang telah didaftarkan dan disahkan.
+OTP policy:
 
-#### 6.2.1 Eligibility
-
-- Pengguna mesti mempunyai e-mel yang berdaftar dan berstatus `VERIFIED`.
-- OTP reset dihantar kepada e-mel tersebut.
-- E-mel yang belum disahkan tidak boleh digunakan untuk Password Reset.
-- Password Reset tidak boleh digunakan untuk mengubah identiti login atau memintas proses perubahan e-mel.
-- Password Reset hanya memulihkan credential login.
-- Password Reset tidak mengubah status akaun, status pendaftaran, role, access level atau kelayakan penyertaan.
-
-Pengguna Method B yang tidak mempunyai e-mel tidak boleh menggunakan aliran Password Reset kendiri berasaskan e-mel. Kes kehilangan credential perlu mengikuti proses Admin-Assisted Account Recovery yang berasingan.
-
-#### 6.2.2 OTP Policy
-
-Password Reset mesti menggunakan polisi OTP yang telah dipersetujui:
-
-| Setting | Required Value |
+| Setting | Value |
 |---|---|
 | OTP length | 6 digits |
 | Expiry | 5 minutes |
 | Maximum attempts | 5 |
 | Resend cooldown | 60 seconds |
 
-OTP Password Reset mesti terikat kepada tujuan dan transaksi Password Reset.
-
-OTP pendaftaran atau OTP bagi proses lain tidak boleh digunakan untuk reset kata laluan.
-
-Keperluan keselamatan:
-
-- OTP dijana menggunakan sumber rawak yang selamat.
-- OTP disimpan dalam bentuk hash atau perlindungan yang sesuai.
-- OTP hanya sah untuk transaksi Password Reset yang berkaitan.
-- OTP yang telah digunakan tidak boleh digunakan semula.
-- OTP yang tamat tempoh tidak boleh diterima.
-- OTP baharu membatalkan OTP terdahulu bagi transaksi reset yang sama.
-- Percubaan berlebihan mesti disekat.
-- Rate limiting mesti digunakan.
-- OTP tidak boleh direkodkan dalam log plaintext.
-
-#### 6.2.3 Reset Completion
-
-Selepas OTP berjaya disahkan, pengguna dibenarkan menetapkan kata laluan baharu.
-
-Kata laluan baharu mesti mematuhi Password Policy dalam Seksyen 6.
-
-Reset hanya dianggap berjaya selepas sistem mengesahkan dan menyimpan password hash baharu.
-
-#### 6.2.4 Mandatory Security Actions
-
-Selepas Password Reset berjaya, sistem mesti:
-
-1. membatalkan semua sesi aktif pengguna;
-2. membatalkan semua refresh token dan token berkaitan yang masih sah;
-3. memastikan token lama tidak boleh digunakan untuk mendapatkan sesi baharu;
-4. merekodkan audit event Password Reset;
-5. menghantar notifikasi keselamatan kepada e-mel berdaftar pengguna;
-6. tidak memasukkan OTP atau kata laluan dalam audit log atau notifikasi.
-
-Pengguna perlu log masuk semula menggunakan kata laluan baharu.
-
-Kegagalan membatalkan sesi atau token lama tidak boleh dianggap sebagai Password Reset yang lengkap.
-
-#### 6.2.5 Separation from Account Status and Reactivation
+Email yang belum disahkan tidak boleh digunakan untuk Password Reset.
 
 Password Reset hanya memulihkan credential login.
 
-Password Reset tidak boleh:
+Selepas berjaya:
 
-- menukar akaun `DISABLED` kepada `ACTIVE`;
-- menukar akaun `SUSPENDED` kepada `ACTIVE`;
-- membatalkan tindakan disable atau suspend;
-- memberikan semula role atau access level;
-- meluluskan pendaftaran yang belum diluluskan;
-- memulihkan kelayakan penyertaan secara automatik;
-- memintas proses semakan atau rayuan.
+1. Password hash baharu disimpan.
+2. Semua sesi aktif dibatalkan.
+3. Semua refresh token dan token berkaitan dibatalkan.
+4. Audit event direkodkan.
+5. Notifikasi keselamatan dihantar ke email berdaftar.
+6. Pengguna perlu login semula.
 
-Jika akaun berstatus `DISABLED` atau `SUSPENDED`, pengguna masih tertakluk kepada status tersebut selepas Password Reset selesai.
+Password Reset tidak boleh mengubah:
 
-Pengguna hanya boleh mendapat akses semula selepas proses pengaktifan semula atau semakan status yang berasingan diluluskan oleh pihak berkuasa yang dibenarkan.
+- Account status;
+- Registration status;
+- Role;
+- Access level;
+- Kelayakan penyertaan.
 
-#### 6.2.6 Separation from Admin-Assisted Recovery
+### 12.3 Password Recovery — Method B
 
-Password Reset kendiri tidak sama dengan pemulihan akaun berbantukan Admin.
+**Status: REQUIRED — ADMIN-ASSISTED RECOVERY NOT FULLY IMPLEMENTED**
 
-Jika pengguna tidak lagi mempunyai akses kepada e-mel berdaftar dan disahkan, pengguna tidak boleh memintas pengesahan e-mel melalui aliran Password Reset biasa.
+Method B tidak boleh bergantung kepada email atau SMS untuk pemulihan credential.
 
-Kes tersebut perlu menggunakan proses Admin-Assisted Account Recovery yang berasingan dan tertakluk kepada pengesahan identiti serta kuasa Admin.
+Jika pengguna kehilangan password:
 
-Proses Admin-Assisted Account Recovery juga tidak boleh mengaktifkan semula akaun secara automatik.
+1. Pengguna memohon bantuan pemulihan.
+2. Country Admin atau pegawai yang dilantik menerima permohonan.
+3. Identiti pengguna disahkan semula.
+4. Identity conflict diperiksa jika berkaitan.
+5. Pegawai merekodkan kaedah dan keputusan pengesahan.
+6. Pengguna menetapkan password baharu melalui proses yang selamat.
+7. Admin tidak boleh melihat password baharu.
+8. Sesi dan token lama dibatalkan.
+9. Audit event direkodkan.
 
-#### 6.2.7 Implementation Status
+Password recovery tidak boleh mengaktifkan semula akaun DISABLED atau SUSPENDED.
 
-| Component | Status |
-|---|---|
-| Password Reset UI | NOT IMPLEMENTED |
-| Password Reset API | NOT IMPLEMENTED |
-| Reset OTP issuance | NOT IMPLEMENTED |
-| Reset OTP verification | NOT IMPLEMENTED |
-| New password submission | NOT IMPLEMENTED |
-| Revoke all sessions and tokens | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Security audit event | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Security notification | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Account status preservation | REQUIRED |
-| Automatic account reactivation | PROHIBITED |
+Pemulihan credential dan account reactivation ialah proses berasingan.
 
-## 7. OTP Policy
+---
+
+## 13. OTP Policy
 
 **Status: AGREED — CURRENT BASELINE**
 
@@ -492,121 +634,111 @@ Proses Admin-Assisted Account Recovery juga tidak boleh mengaktifkan semula akau
 | Resend cooldown | 60 seconds |
 | Email identity reservation | 15 minutes |
 
-Keperluan keselamatan:
+Keperluan:
 
 - OTP dijana menggunakan sumber rawak yang selamat.
 - OTP disimpan dalam bentuk hash atau perlindungan yang sesuai.
 - OTP yang telah digunakan tidak boleh digunakan semula.
 - OTP baharu membatalkan OTP terdahulu bagi transaksi yang sama.
-- Percubaan berlebihan perlu disekat.
-- Rate limiting perlu digunakan.
+- Percubaan berlebihan mesti disekat.
+- Rate limiting mesti digunakan.
 - OTP tidak boleh dimasukkan dalam log plaintext.
 - OTP mesti terikat kepada tujuan dan transaksi yang betul.
 
-### 7.1 Email OTP
+### 13.1 Email OTP
 
-Email OTP digunakan untuk pengesahan e-mel dalam Method A.
+Email OTP digunakan untuk pengesahan email Method A.
 
-Penghantaran e-mel menggunakan sender yang dikonfigurasi:
+Production sender:
 
 `noreply@m.juhud.run.place`
 
-Pengesahan production perlu merangkumi:
+Production verification mesti merangkumi:
 
-- penghantaran;
-- tamat tempoh;
-- percubaan salah;
-- resend;
-- penggunaan semula OTP;
-- pengasingan OTP mengikut tujuan;
-- perlindungan daripada enumeration dan penyalahgunaan.
+- Penghantaran;
+- Expiry;
+- Percubaan salah;
+- Resend;
+- Penggunaan semula OTP;
+- Pengasingan OTP mengikut tujuan;
+- Perlindungan enumeration dan penyalahgunaan.
 
-### 7.2 WhatsApp OTP
+### 13.2 WhatsApp OTP
 
-WhatsApp OTP belum disahkan sebagai aliran authentication yang lengkap.
+WhatsApp OTP bukan syarat Method A atau Method B.
 
-Kewujudan integrasi WhatsApp bagi sesuatu fungsi tidak membuktikan semua login dan pengesahan identiti WhatsApp telah tersedia.
+Sebarang penggunaan WhatsApp OTP mesti mempunyai spesifikasi dan pengesahan implementasi tersendiri.
 
-Kaedah dan skop penggunaannya perlu disahkan secara berasingan.
+Kewujudan nombor WhatsApp tidak bermaksud nombor itu telah disahkan.
 
-### 7.3 Rate Limiting
+### 13.3 Rate Limiting
 
-Rate limiting perlu digunakan pada peringkat route dan service.
+Rate limiting mesti digunakan pada peringkat route dan service.
 
-Nilai semasa yang perlu diselaraskan dengan implementasi:
+Nilai sebenar mesti diselaraskan dengan konfigurasi implementasi.
 
-| Operation | Route Limit |
-|---|---:|
-| Registration | 10 requests / 60 minutes |
-| Registration Resume | 5 requests / 15 minutes |
-| OTP Request | 10 requests / 15 minutes |
-| OTP Verify | 20 requests / 15 minutes |
-| Registration Recovery Request | 5 requests / 15 minutes |
-| Registration Recovery Verify | 10 requests / 15 minutes |
-| Registration Recovery Continue | 10 requests / 15 minutes |
+OTP request service mempunyai kawalan tambahan:
 
-OTP request service mempunyai kawalan tambahan yang lebih ketat:
+- Maksimum 5 permintaan dalam 15 minit;
+- Cooldown 60 saat.
 
-- maksimum 5 permintaan dalam 15 minit;
-- cooldown 60 saat.
+Rate limiting mesti menggunakan identifier yang dilindungi.
 
-Nilai efektif mesti disahkan melalui ujian integrasi kerana kawalan route dan service boleh digunakan serentak.
+---
 
-Rate limiting perlu menggunakan identifier yang dilindungi dan tidak mendedahkan data identiti sensitif.
+## 14. Identity Changes
 
-## 8. Identity Changes
-
-### 8.1 National ID Changes
+### 14.1 National ID Changes
 
 Ahbab tidak boleh menukar National ID secara terus.
 
 Perubahan memerlukan:
 
-1. permohonan perubahan;
-2. dokumen pengenalan baharu;
-3. pengesahan Admin yang dibenarkan;
-4. semakan pertindihan identiti;
-5. pembatalan atau penamatan identiti lama melalui proses terkawal;
-6. pautan identiti baharu kepada `user_id` yang sama;
-7. audit trail.
+1. Permohonan perubahan;
+2. Dokumen pengenalan baharu;
+3. Pengesahan Admin yang dibenarkan;
+4. Semakan pertindihan identiti;
+5. Penamatan identiti lama melalui proses terkawal;
+6. Pautan identiti baharu kepada user_id yang sama;
+7. Audit trail.
 
 Identiti lama tidak boleh dipadam sehingga kehilangan sejarah.
 
-### 8.2 Email Changes
+### 14.2 Email Changes
 
-**Status: WORKING BASELINE — Refer to JMV2001**
+Perubahan email memerlukan OTP kepada email baharu.
 
-- Perubahan e-mel memerlukan OTP bagi e-mel baharu.
-- E-mel lama kekal aktif sehingga pengesahan berjaya.
-- E-mel baharu hanya digunakan selepas OTP berjaya disahkan.
-- Perubahan direkodkan dalam audit.
-- E-mel baharu mesti diperiksa bagi mengelakkan pertindihan identiti.
-- Perubahan e-mel tidak mengubah account status atau access level.
+Email lama kekal aktif sehingga pengesahan berjaya.
 
-Kelayakan permohonan perubahan e-mel boleh melibatkan akaun `ACTIVE`, `DISABLED` dan `LIMITED`.
+Email baharu hanya digunakan selepas OTP berjaya disahkan.
 
-Kelayakan tersebut tidak mengaktifkan akaun atau memberikan akses tambahan.
+Perubahan direkodkan dalam audit.
 
-Semakan Admin perlu mengikuti skop kuasa yang berkenaan.
+Email baharu mesti diperiksa bagi mengelakkan pertindihan identiti.
 
-### 8.3 WhatsApp Changes
+Penambahan email kepada akaun Method B adalah pilihan, bukan syarat untuk mengekalkan akaun.
+
+Penambahan email tidak secara automatik mengubah account status atau access level.
+
+### 14.3 WhatsApp Changes
 
 Perubahan nombor WhatsApp memerlukan pengesahan nombor baharu melalui kaedah yang diluluskan.
 
-Pelaksanaan dan skop OTP WhatsApp masih memerlukan pengesahan.
+Penambahan WhatsApp kepada akaun Method B adalah pilihan.
 
-Nombor yang bertindih dengan akaun lain perlu mengikuti identity conflict workflow.
+Nombor yang bertindih dengan akaun lain mesti mengikuti identity conflict workflow.
 
-### 8.4 Passport Changes
+### 14.4 Passport Changes
 
 Passport boleh ditambah, diganti atau ditamatkan sebagai identiti tambahan.
 
-Perubahan tidak mewujudkan `user_id` baharu.
+Perubahan tidak mewujudkan user_id baharu.
 
 Perubahan mesti mengekalkan sejarah identiti dan audit.
 
+---
 
-## 9. Session Management
+## 15. Session Management
 
 **Status: AGREED — CURRENT BASELINE**
 
@@ -617,91 +749,58 @@ Perubahan mesti mengekalkan sejarah identiti dan audit.
 | Logout | Revoke current session |
 | Logout all | Revoke other active sessions |
 | Account DISABLED | Revoke all sessions and related tokens |
-| Account SUSPENDED | Revoke all active sessions and related tokens; allow only specifically authorized review or appeal endpoints where applicable |
+| Account SUSPENDED | Revoke all active sessions and related tokens |
 | Successful Password Reset | Revoke all sessions and related tokens |
-
-Session management is subject to account status, access level and authorization policy.
 
 Requirements:
 
-- A user may view and terminate their own sessions only when the applicable access level and authorization policy permit it.
-- LIMITED users must not access session listing, session revocation or token management functions.
-- Users must not view or terminate another user's sessions.
-- Session tokens must be protected and must not be stored or displayed in a form that enables misuse.
-- Password changes, Password Reset, account disablement and other security actions must revoke the applicable sessions and tokens.
-- Backend authorization is mandatory. Hiding session controls in the frontend is insufficient.
-- Session revocation does not change account status.
-- Account reactivation requires a separate authorized process.
-- Revoked sessions and tokens must not be reusable.
+- Session management tertakluk kepada account status dan authorization.
+- Pengguna hanya boleh mengurus sesi sendiri jika dibenarkan.
+- LIMITED tidak boleh mengakses session listing atau token management.
+- Pengguna tidak boleh melihat sesi pengguna lain.
+- Session token mesti dilindungi.
+- Password changes dan account disablement mesti membatalkan sesi yang berkaitan.
+- Revoked session tidak boleh digunakan semula.
+- Session revocation tidak mengubah account status.
+- Account reactivation memerlukan proses berasingan.
 
-## 10. Account Recovery
+---
 
-### 10.1 Password Recovery
+## 16. Account Recovery and Reactivation
 
-**Status: REQUIRED — NOT IMPLEMENTED**
+### 16.1 Recovery Without Email
 
-Password Reset / Forgot Password ialah fungsi wajib V2.
+Pengguna Method B yang tidak mempunyai email mesti boleh mendapatkan bantuan pemulihan credential.
 
-Pelaksanaannya mesti mengikuti Seksyen 6.2, termasuk:
-
-- penggunaan e-mel berdaftar dan disahkan;
-- OTP enam digit;
-- tempoh sah lima minit;
-- maksimum lima percubaan;
-- cooldown resend 60 saat;
-- penetapan kata laluan baharu selepas OTP disahkan;
-- pembatalan semua sesi dan token lama;
-- audit event;
-- notifikasi keselamatan.
-
-Password Recovery hanya memulihkan credential.
-
-Ia tidak mengubah status akaun, status pendaftaran, role, access level atau kelayakan penyertaan.
-
-Fungsi ini tidak boleh ditandakan sebagai IMPLEMENTED sehingga aliran lengkap tersedia dan diuji.
-
-### 10.2 Recovery Without Email
-
-**Status: PENDING — SEPARATE ADMIN-ASSISTED PROCESS**
-
-Jika pengguna kehilangan akses kepada e-mel berdaftar, atau tidak mempunyai e-mel seperti pengguna Method B, proses pemulihan perlu menggunakan pengesahan identiti oleh Admin yang diberi kuasa.
-
-Butiran proses masih belum dimuktamadkan.
+Proses menggunakan pengesahan identiti oleh Country Admin atau pegawai yang dilantik.
 
 Prinsip:
 
-- identiti mesti disahkan;
-- identity conflict mesti disemak jika berkaitan;
-- tindakan direkodkan;
-- Admin tidak boleh melihat kata laluan pengguna;
-- credential baharu ditetapkan melalui proses selamat;
-- sesi dan token lama dibatalkan mengikut polisi;
-- pemulihan tidak boleh digunakan untuk memintas kawalan role, status akaun atau UAC;
-- pemulihan tidak secara automatik mengaktifkan akaun yang `DISABLED` atau `SUSPENDED`;
-- pemulihan credential tidak menggantikan proses pengaktifan semula akaun.
+- Identiti mesti disahkan semula.
+- Identity conflict mesti disemak jika berkaitan.
+- Tindakan direkodkan.
+- Admin tidak boleh melihat password pengguna.
+- Credential baharu ditetapkan melalui proses selamat.
+- Sesi dan token lama dibatalkan.
+- Pemulihan tidak boleh memintas UAC.
+- Pemulihan tidak mengaktifkan akaun DISABLED atau SUSPENDED secara automatik.
 
-Proses ini tidak boleh dianggap sebagai Password Reset kendiri.
+### 16.2 Account Reactivation
 
-### 10.3 Account Reactivation
-
-**Status: SEPARATE PROCESS**
-
-Pengaktifan semula akaun yang `DISABLED` atau `SUSPENDED` mesti dikendalikan melalui proses pengurusan status akaun yang berasingan.
+Account reactivation ialah proses berasingan.
 
 Prinsip:
 
 - Password Reset tidak mengaktifkan semula akaun.
 - OTP tidak mengaktifkan semula akaun.
 - Perubahan identiti tidak mengaktifkan semula akaun.
-- Admin mesti mempunyai kuasa dan skop yang sah untuk membuat keputusan pengaktifan semula.
-- Keputusan, sebab, pihak yang meluluskan dan masa tindakan mesti direkodkan.
+- Admin mesti mempunyai kuasa dan skop yang sah.
+- Keputusan, sebab, pelaksana dan masa direkodkan.
 - Tiada pengaktifan semula automatik.
 
-Butiran kuasa dan proses pengurusan status akaun dirujuk kepada JMV2001 dan dokumen UAC berkaitan.
+---
 
-## 11. Account Status and Authentication
-
-Authentication perlu memeriksa status akaun sebelum memberikan sesi atau akses.
+## 17. Account Status and Authentication
 
 Status akaun yang digunakan dalam reka bentuk:
 
@@ -709,187 +808,219 @@ Status akaun yang digunakan dalam reka bentuk:
 - `DISABLED`
 - `SUSPENDED`
 
-Status pendaftaran dan access level adalah berasingan daripada status akaun.
+Status sebenar mesti mengikuti schema yang dilaksanakan.
 
 Prinsip:
 
-- `DISABLED` tidak boleh login.
-- `SUSPENDED` tidak boleh login atau menerima sesi dan akses aplikasi biasa. Hanya endpoint semakan atau rayuan yang dibenarkan secara khusus boleh digunakan tanpa membuka akses operasi.
+- DISABLED tidak boleh login.
+- SUSPENDED tidak boleh menerima sesi atau akses aplikasi biasa.
 - Akaun yang belum diluluskan tidak menerima akses operasi.
-- Pengguna yang layak boleh menerima akses `LIMITED` mengikut UAC.
-- `LIMITED` bukan role dan tidak mengatasi status `DISABLED` atau `SUSPENDED`.
-- Perubahan status akaun mesti direkodkan.
-- Pengaktifan semula tidak berlaku secara automatik melalui OTP, Password Reset atau perubahan identiti.
-- Password Reset tidak membatalkan status `DISABLED` atau `SUSPENDED`.
-- Credential yang berjaya dipulihkan tidak memberikan hak untuk menggunakan fungsi operasi jika status akaun masih menyekat akses.
+- Pengguna yang layak boleh menerima LIMITED.
+- LIMITED bukan role.
+- LIMITED tidak mengatasi DISABLED atau SUSPENDED.
+- Perubahan status mesti direkodkan.
+- Pengaktifan semula memerlukan proses berasingan.
 
-Perincian pengurusan status akaun dirujuk kepada JMV2001.
+---
 
-## 12. Proposed Data Responsibilities
+## 18. Admin Authority and Audit
 
-Nama jadual sebenar hendaklah mengikut schema V2 yang telah dilaksanakan.
+Country Admin atau pegawai pendaftaran yang dilantik secara rasmi boleh mengendalikan Method B mengikut skop kuasa.
 
-Secara konsep, data authentication merangkumi:
+Pelantikan pegawai mesti direkodkan.
+
+Audit Trail bagi Method B mesti merekodkan:
+
+- Registration reference;
+- User ID jika telah diwujudkan;
+- Verification method;
+- Verification officer ID;
+- Country scope;
+- Appointment reference jika berkaitan;
+- Tarikh dan masa;
+- Keputusan pengesahan;
+- Keputusan kelulusan;
+- Sebab atau catatan;
+- Rujukan bukti;
+- Perubahan status.
+
+Audit log tidak boleh menyimpan:
+
+- Password;
+- OTP plaintext;
+- Session token;
+- Full National ID tanpa keperluan;
+- Rahsia authentication.
+
+Admin tidak boleh meluluskan pendaftarannya sendiri.
+
+Jika polisi organisasi memerlukan pemisahan tugas, verifier dan approver hendaklah individu berbeza.
+
+---
+
+## 19. Proposed Data Responsibilities
+
+Nama jadual sebenar mesti mengikut schema V2.
 
 | Data Area | Responsibility |
 |---|---|
 | Users | Rekod akaun utama |
 | User Roles | Role pengguna |
 | Authentication Identities | Identiti login |
-| Credentials | Credential dan password hash |
+| Credentials | Password hash |
 | OTP Requests | Kitar hayat OTP |
 | Registration Drafts | Pendaftaran belum selesai |
 | Identity Reservations / Claims | Reservation dan tuntutan identiti |
+| Identity Verification Records | Rekod pengesahan identiti |
+| Registration Review Records | Semakan dan keputusan Admin |
+| Officer Appointments | Pelantikan pegawai pendaftaran |
 | Sessions | Sesi aktif dan dibatalkan |
 | Authentication Events | Peristiwa keselamatan |
-| Audit Logs | Audit tindakan Admin dan tindakan penting |
+| Audit Logs | Audit tindakan Admin |
 
-Jadual yang dicadangkan dalam dokumen lama tidak boleh dianggap perlu diwujudkan semula jika fungsi yang sama sudah diliputi oleh schema semasa.
+Jadual baharu tidak boleh diwujudkan sebelum schema sedia ada diaudit.
 
-Sebelum migration baharu, schema sebenar mesti diaudit bagi mengelakkan jadual atau data pendua.
+Jangan mewujudkan jadual pendua jika fungsi yang sama sudah diliputi oleh schema semasa.
 
-Pelaksanaan Password Reset hendaklah menggunakan struktur OTP, credential, session dan audit yang sesuai jika struktur sedia ada boleh digunakan dengan selamat.
+Sebarang migration mesti mempunyai:
 
-Jangan mewujudkan jadual pendua hanya kerana fungsi Password Reset memerlukan transaksi OTP yang berasingan. Pengasingan tujuan OTP mesti dikuatkuasakan melalui rekod dan validasi transaksi.
+- Tujuan yang jelas;
+- Dependency analysis;
+- Data integrity checks;
+- Rollback atau recovery strategy;
+- Ujian;
+- Kelulusan berasingan sebelum production execution.
 
-Registration lifecycle perlu memastikan hubungan antara draft, identity claim dan reservation tidak menghasilkan rekod yang bercanggah.
+---
 
-Cleanup tidak boleh melepaskan National ID atau WhatsApp claim secara automatik hanya kerana draft telah expired.
+## 20. API Responsibilities
 
-## 13. API Responsibilities
+API authentication perlu menyokong keperluan berikut:
 
-API authentication perlu meliputi fungsi berikut mengikut keperluan dan implementasi:
-
-- registration Method A;
-- registration Method B;
-- registration status;
-- registration resume;
-- registration cancellation;
-- OTP request;
+- Registration Method A;
+- Registration Method B;
+- Registration status;
+- Registration resume;
+- Registration cancellation;
+- Email OTP request;
 - OTP verification;
-- login;
-- logout;
-- session refresh;
-- session listing;
-- session revocation;
-- identity change;
-- identity conflict handling;
+- Login;
+- Logout;
+- Session refresh;
+- Session listing;
+- Session revocation;
+- Identity changes;
+- Identity conflict handling;
+- Method B identity verification;
+- Method B remote verification evidence;
+- Registration approval/rejection;
+- Officer appointment authorization;
 - Password Reset request;
 - Password Reset OTP verification;
-- new password submission;
-- Admin-assisted registration;
+- Password submission;
 - Admin-assisted recovery;
-- account reactivation workflow.
+- Account reactivation workflow.
 
-Nama endpoint, kaedah HTTP dan request/response schema hendaklah mengikuti struktur API sebenar.
+Nama endpoint, HTTP method dan request/response schema mesti mengikuti struktur API sebenar.
 
-Endpoint yang dicadangkan dalam dokumen ini bukan bukti bahawa endpoint tersebut telah dilaksanakan.
+Endpoint yang dicadangkan bukan bukti bahawa endpoint telah dilaksanakan.
 
 Semua endpoint terlindung mesti menguatkuasakan authentication dan authorization di backend.
 
-Endpoint pendaftaran mesti menguatkuasakan:
+Endpoint registration mesti menguatkuasakan:
 
-- duplicate detection;
-- idempotency;
-- resume eligibility;
-- identity conflict handling;
-- rate limiting;
-- privacy protection;
-- registration expiry.
+- Duplicate detection;
+- Idempotency;
+- Resume eligibility;
+- Identity conflict handling;
+- Rate limiting;
+- Privacy protection;
+- Registration expiry.
 
-Endpoint Password Reset mesti menguatkuasakan tujuan OTP, tempoh sah, had percubaan, cooldown dan kawalan penggunaan semula.
+Endpoint Method B mesti mengesahkan kuasa officer dan skop negara.
 
-Endpoint Password Reset tidak boleh mengubah status akaun atau memberikan role dan access level.
+---
 
-Endpoint yang mengubah identity claim mesti menguatkuasakan kuasa dan workflow yang dibenarkan.
-
-## 14. Security Requirements
+## 21. Security Requirements
 
 1. Semua komunikasi menggunakan HTTPS.
 2. Password disimpan sebagai hash.
 3. OTP tidak disimpan dalam plaintext.
 4. Token rawak menggunakan sumber kriptografi yang selamat.
 5. Session token dilindungi daripada pendedahan.
-6. Data identiti sensitif dienkripsi jika perlu disimpan dalam bentuk yang boleh dibaca semula.
+6. Data identiti sensitif dilindungi.
 7. Lookup identiti sensitif menggunakan mekanisme keyed hash yang sesuai.
-8. Rate limiting dan kawalan percubaan berulang dilaksanakan.
-9. Respons tidak mendedahkan sama ada identiti tertentu telah didaftarkan secara tidak perlu.
-10. Log tidak boleh mendedahkan National ID, password, OTP atau token.
+8. Rate limiting dilaksanakan.
+9. Respons tidak mendedahkan identiti pihak lain.
+10. Log tidak mendedahkan National ID, password, OTP atau token.
 11. Authorization diperiksa pada backend.
 12. Semua tindakan sensitif direkodkan.
-13. Data authentication tidak boleh digunakan untuk memintas UAC.
-14. Akses Admin mesti mengikut skop dan kuasa yang dibenarkan.
-15. Password Reset mesti membatalkan semua sesi dan token lama selepas berjaya.
-16. Password Reset mesti menghasilkan audit event dan notifikasi keselamatan.
-17. OTP Password Reset mesti terikat kepada transaksi reset dan tidak boleh digunakan bagi tujuan lain.
-18. Kegagalan proses keselamatan wajib tidak boleh dilaporkan sebagai reset berjaya.
-19. Password Reset tidak boleh menukar status akaun.
-20. Password Reset tidak boleh mengaktifkan semula akaun `DISABLED` atau `SUSPENDED`.
-21. Account reactivation mesti melalui proses berasingan dengan kuasa dan audit yang sesuai.
-22. Pemulihan credential tidak boleh memberikan role, access level atau kelayakan penyertaan secara automatik.
+13. Admin mesti mempunyai kuasa dan skop yang sah.
+14. Method B tidak boleh diluluskan secara automatik daripada bukti yang dihantar.
+15. Remote verification mesti mempunyai semakan manusia.
+16. Password tidak boleh diketahui oleh Admin.
+17. Password recovery tidak boleh mengaktifkan semula akaun.
+18. LIMITED mesti dikuatkuasakan pada backend.
+19. Identity conflict tidak boleh diselesaikan berdasarkan masa pendaftaran.
+20. Identity claim tidak boleh dilepaskan secara automatik tanpa workflow.
+21. Registration expiry dan identity release ialah tindakan berasingan.
+22. Cleanup mesti idempotent dan mengekalkan audit history.
 23. Registration submission dan retry mesti selamat daripada penciptaan rekod pendua.
-24. Registration resume mesti mengesahkan pemilikan atau kelayakan pengguna.
-25. Identity conflict tidak boleh diselesaikan berdasarkan keutamaan masa pendaftaran.
-26. Identity claim tidak boleh dilepaskan secara automatik tanpa polisi dan workflow yang diluluskan.
-27. Registration expiry dan identity release mesti dianggap sebagai tindakan berasingan.
-28. Cleanup mesti idempotent dan mengekalkan audit history.
-29. LIMITED access mesti dikuatkuasakan pada backend/API.
-30. LIMITED access tidak boleh membenarkan akses kepada data pengguna lain atau modul operasi.
+24. Registration resume mesti mengesahkan kelayakan pengguna.
+25. Pegawai yang dilantik tidak boleh menggunakan kuasa di luar skop pelantikan.
+26. Pengesahan identiti tidak memberikan role atau access level secara automatik.
 
-## 15. Implementation Status
+---
 
-Status berikut ialah baseline dokumentasi dan mesti disahkan melalui pemeriksaan kod serta ujian sebelum dianggap sebagai status teknikal muktamad.
+## 22. Implementation Status
+
+Status berikut ialah baseline dokumentasi dan mesti disahkan melalui pemeriksaan kod serta ujian.
 
 | Component | Status |
 |---|---|
 | Registration backend foundation | PARTIALLY IMPLEMENTED |
 | Email OTP registration | PARTIALLY IMPLEMENTED |
-| Registration Method A — email only | REQUIRED — NOT FULLY IMPLEMENTED |
-| Registration Method B — National ID + password | REQUIRED — NOT FULLY IMPLEMENTED |
+| Method A email-only | NEEDS IMPLEMENTATION ALIGNMENT AND VERIFICATION |
+| Method B National ID registration | PARTIALLY IMPLEMENTED / NEEDS VERIFICATION |
+| Method B face-to-face verification | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
+| Method B remote verification | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
+| Registration officer appointment | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
+| Method B approval workflow | NEEDS IMPLEMENTATION / VERIFICATION |
+| Method B login | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
+| Method B recovery without email | REQUIRED — NOT FULLY IMPLEMENTED |
 | Email delivery | PARTIALLY IMPLEMENTED / NEEDS PRODUCTION VERIFICATION |
-| Registration resume | PARTIALLY IMPLEMENTED — CURRENT VALIDATION NEEDS ALIGNMENT |
-| Duplicate registration detection | PARTIALLY IMPLEMENTED — NEEDS FURTHER TESTING |
+| Registration resume | PARTIALLY IMPLEMENTED |
+| Duplicate registration detection | PARTIALLY IMPLEMENTED |
 | Registration idempotency | PARTIALLY IMPLEMENTED — CONCURRENCY NEEDS VERIFICATION |
 | Registration expiry cleanup | PARTIALLY IMPLEMENTED |
-| National ID / WhatsApp claim release workflow | NEEDS IMPLEMENTATION / VERIFICATION |
-| Identity conflict investigation workflow | REQUIRED — NEEDS IMPLEMENTATION |
-| Account activation | PARTIALLY IMPLEMENTED |
+| Identity conflict workflow | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
 | LIMITED backend enforcement | NEEDS VERIFICATION AGAINST APPROVED SCOPE |
-| Login backend | PARTIALLY IMPLEMENTED |
 | Session foundation | PARTIALLY IMPLEMENTED |
 | Session policy enforcement | NEEDS VERIFICATION |
 | Email change | NEEDS VERIFICATION |
-| WhatsApp OTP | NOT IMPLEMENTED / NEEDS VERIFICATION |
-| National ID verification | NOT IMPLEMENTED / NEEDS VERIFICATION |
+| WhatsApp OTP | NOT REQUIRED FOR REGISTRATION BASELINE |
+| National ID verification | NEEDS IMPLEMENTATION / VERIFICATION |
 | Passport login | PENDING |
-| Admin-assisted registration | PENDING |
 | Password Reset / Forgot Password | REQUIRED — NOT IMPLEMENTED |
-| Password Reset OTP flow | NOT IMPLEMENTED |
-| Password Reset session/token revocation | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Password Reset audit event | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Password Reset security notification | REQUIRED — NOT IMPLEMENTED FOR RESET FLOW |
-| Password Reset account-status preservation | REQUIRED |
 | Account reactivation workflow | SEPARATE PROCESS — NEEDS VERIFICATION |
-| Recovery without email | PENDING |
-| Bootstrap Super Admin | NEEDS VERIFICATION |
-
-Status ini perlu diselaraskan dengan `V2_IMPLEMENTATION_STATUS.md`.
+| Audit Trail for Method B | REQUIRED — NEEDS IMPLEMENTATION / VERIFICATION |
 
 Tiada fungsi boleh dinaik taraf kepada IMPLEMENTED hanya berdasarkan spesifikasi atau kewujudan endpoint.
 
 Pengesahan perlu dibuat melalui:
 
-- pemeriksaan kod;
-- ujian unit;
-- ujian integrasi;
-- ujian keselamatan;
-- bukti operasi yang berkaitan.
+- Pemeriksaan kod;
+- Unit tests;
+- Integration tests;
+- Security tests;
+- UI/UX tests;
+- Bukti operasi yang berkaitan.
 
-Keperluan yang belum dilaksanakan mesti kekal sebagai REQUIRED atau PENDING dan tidak boleh dianggap selesai hanya kerana dokumentasinya telah dikemas kini.
+---
 
-## 16. Related Documents
+## 23. Related Documents
 
-Dokumen ini perlu dibaca bersama:
+Dokumen ini mesti dibaca bersama:
 
 - `ISSUE-11-REGISTRATION-LIFECYCLE.md`
 - `JMV2001-Ahbab-Profile-Account-Management.md`
@@ -904,41 +1035,41 @@ Dokumen ini perlu dibaca bersama:
 Jika terdapat percanggahan:
 
 1. Keputusan terkini yang telah dipersetujui menjadi asas polisi.
-2. UAC menjadi rujukan bagi authorization dan access scope.
-3. Registration lifecycle specification menjadi rujukan terperinci bagi lifecycle pendaftaran.
-4. Schema dan kod sebenar digunakan untuk menilai status implementasi, bukan untuk mengubah keputusan polisi secara senyap.
-5. Sebarang perubahan polisi mesti direkodkan dalam decision register yang berkaitan.
-
-## 17. Working Rules
-
-- Jangan menganggap semua jenis identiti mempunyai kaedah login yang sama.
-- Jangan mewajibkan National ID dan WhatsApp untuk memulakan Method A.
-- Jangan mewajibkan e-mel dan WhatsApp untuk memulakan Method B.
-- Jangan menganggap WhatsApp OTP sudah lengkap.
-- Jangan menganggap Password Reset sudah tersedia sebelum pelaksanaan dan pengujian lengkap.
-- Jangan menganggap Password Reset kendiri boleh digunakan apabila pengguna kehilangan akses kepada e-mel berdaftar.
-- Jangan mencampurkan Password Reset dengan Admin-Assisted Account Recovery.
-- Jangan mencampurkan pemulihan credential dengan pengaktifan semula akaun.
-- Jangan menganggap Password Reset boleh mengaktifkan akaun `DISABLED` atau `SUSPENDED`.
-- Jangan menganggap OTP atau perubahan identiti boleh mengaktifkan semula akaun.
-- Jangan menganggap pendaftar terawal ialah pemilik sah identiti yang dipertikaikan.
-- Jangan mendedahkan identiti atau maklumat akaun pihak lain semasa mengendalikan identity conflict.
-- Jangan melepaskan National ID atau WhatsApp claim secara automatik hanya kerana draft expired.
-- Jangan memadam audit history melalui cancellation atau cleanup.
-- Jangan membina semula jadual yang sudah wujud tanpa audit schema.
-- Jangan mengubah polisi registration OTP semata-mata untuk menyokong fungsi lain.
-- Jangan menggunakan OTP registration sebagai pengganti automatik kepada OTP bagi proses lain.
-- Jangan menganggap pengesahan identiti memberikan role atau penyertaan.
-- Jangan menganggap LIMITED sebagai role.
-- Jangan membenarkan LIMITED mengakses modul operasi.
-- Jangan menyatakan fungsi sebagai IMPLEMENTED tanpa bukti kod dan ujian.
-- Jangan menandakan Password Reset berjaya jika pembatalan sesi/token, audit atau notifikasi keselamatan yang diwajibkan gagal.
-- Jangan membenarkan pemulihan credential memintas proses rayuan, semakan atau kelulusan status akaun.
-- Jangan melakukan permanent removal tanpa kuasa, dependency checks dan audit yang diwajibkan.
+2. UAC menjadi rujukan authorization dan access scope.
+3. Registration lifecycle specification menjadi rujukan lifecycle terperinci.
+4. Schema dan kod sebenar digunakan untuk menilai status implementasi.
+5. Perubahan polisi mesti direkodkan dalam decision register berkaitan.
 
 ---
 
-**Document Status:** WORKING BASELINE  
-**Version:** 1.3  
-**Last Updated:** 29 November 2026  
-**Next Review:** Registration Method A and Method B implementation, Issue #11 lifecycle safeguards, identity conflict handling, LIMITED backend enforcement and complete Password Reset implementation.
+## 24. Working Rules
+
+- Jangan mewajibkan National ID atau WhatsApp untuk memulakan Method A.
+- Jangan mewajibkan email atau WhatsApp untuk memulakan Method B.
+- Jangan mewajibkan pengguna Method B menambah email atau telefon kemudian.
+- Jangan menganggap WhatsApp OTP tersedia sebagai login flow lengkap.
+- Jangan menganggap Method B telah lengkap sebelum face-to-face dan remote verification diuji.
+- Jangan menganggap penghantaran video atau dokumen sebagai pengesahan automatik.
+- Jangan memberikan password pengguna kepada Admin.
+- Jangan mencampurkan identity verification dengan registration approval.
+- Jangan mencampurkan registration status dengan account status.
+- Jangan menganggap identity verification memberikan role atau penyertaan.
+- Jangan menganggap LIMITED sebagai role.
+- Jangan membenarkan LIMITED mengakses modul operasi.
+- Jangan menganggap Password Reset sudah tersedia sebelum implementasi dan ujian lengkap.
+- Jangan mencampurkan password recovery dengan account reactivation.
+- Jangan menganggap OTP atau perubahan identiti boleh mengaktifkan semula akaun.
+- Jangan menganggap pendaftar terawal ialah pemilik sah identiti yang dipertikaikan.
+- Jangan mendedahkan maklumat akaun pihak lain semasa identity conflict.
+- Jangan melepaskan National ID atau WhatsApp claim secara automatik hanya kerana draft expired.
+- Jangan memadam audit history melalui cancellation atau cleanup.
+- Jangan membina semula jadual yang sudah wujud tanpa audit schema.
+- Jangan menyatakan fungsi sebagai IMPLEMENTED tanpa bukti kod dan ujian.
+- Jangan melakukan permanent removal tanpa kuasa, dependency checks dan audit.
+
+---
+
+**Document Status:** APPROVED POLICY BASELINE — IMPLEMENTATION PENDING VERIFICATION  
+**Version:** 1.4  
+**Last Updated:** 1 December 2026  
+**Next Review:** Registration Lifecycle, UAC Alignment, Method B Implementation and QA Acceptance.
