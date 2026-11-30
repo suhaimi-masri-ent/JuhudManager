@@ -1,11 +1,12 @@
+# JuhudManager V2 — Ahbab Profile & Account Management
 
-# JUHUDMANAGER V2 — AHBAB PROFILE & ACCOUNT MANAGEMENT
-
-**Document ID:** JMV2-001  
-**Version:** 1.2 — Consolidated Working Baseline  
-**Status:** REQUIREMENTS BASELINE — FOR REVIEW  
-**Last Updated:** 28 November 2026  
-**Repository Path:** `v2/docs/JMV2001-Ahbab-Profile-Account-Management.md`
+| Atribut | Maklumat |
+| :--- | :--- |
+| **Document ID** | `JMV2-001` |
+| **Version** | `v1.2` — *Consolidated Working Baseline* |
+| **Status** | 🟡 *Requirements Baseline — For Review* |
+| **Last Updated** | 28 November 2026 |
+| **Repository Path** | `v2/docs/JMV2001-Ahbab-Profile-Account-Management.md` |
 
 ---
 
@@ -31,47 +32,105 @@ Prinsip utama:
 8. Pemulihan credential tidak sama dengan pengaktifan semula akaun.
 9. Status akaun dan status penyertaan organisasi mesti diuruskan secara berasingan.
 
+
 ## 2. Pengurusan Profil Ahbab
 
-Ahbab boleh mengemas kini maklumat peribadi sendiri mengikut kawalan yang ditetapkan sistem.
+Ahbab boleh mengurus maklumat peribadi sendiri tertakluk kepada:
 
-Maklumat yang boleh dikemas kini termasuk:
+- Account status.
+- Access level.
+- Authentication eligibility.
+- Authorization.
+- Field-level restrictions.
+- Identity verification requirements.
+
+Maklumat profil yang boleh diselenggara, tertakluk kepada kelayakan akaun dan polisi berkaitan, termasuk:
 
 - Nama penuh.
 - Tarikh lahir.
+- Jantina.
+- Status perkahwinan.
+- Status pekerjaan.
 - Alamat kediaman.
 - Nombor telefon.
 - E-mel.
 - Gambar profil.
-- Maklumat peribadi lain yang dibenarkan.
+- Maklumat peribadi lain yang diluluskan.
+
+Kewujudan sesuatu medan dalam profil tidak bermaksud semua pengguna dibenarkan mengubahnya.
 
 ### 2.1 Peraturan Perubahan Profil
 
-1. Nama penuh dan tarikh lahir boleh diubah sendiri tanpa kelulusan Admin, tertakluk kepada validasi.
-2. National ID dan negara pengeluar National ID tidak boleh diubah sendiri.
-3. Nombor telefon dan e-mel baharu mesti disahkan melalui kaedah pengesahan yang diluluskan.
-4. Maklumat hubungan baharu hanya boleh digunakan untuk login dan pemulihan akaun selepas pengesahan berjaya.
-5. Gambar profil boleh ditukar tanpa kelulusan Admin.
-6. Perubahan maklumat mesti direkodkan dalam sejarah.
-7. Rekod perubahan sekurang-kurangnya mengandungi pengguna, jenis perubahan, masa perubahan dan nilai lama serta nilai baharu jika sesuai.
-8. Admin yang mempunyai authorization boleh menyemak sejarah perubahan mengikut skop.
-9. Perubahan profil tidak boleh mengubah `user_id`.
-10. Perubahan profil tidak boleh memadam sejarah identiti.
-11. Perubahan profil tidak boleh mengubah role, status akaun, keahlian atau penyertaan Takaza secara automatik.
+1. Setiap perubahan profil mesti tertakluk kepada account status dan access level semasa.
+2. Pengguna dengan access level `LIMITED` hanya boleh mengubah empat medan yang diluluskan:
+   - Date of Birth.
+   - Gender.
+   - Marital Status.
+   - Employment Status.
+3. Pengguna `LIMITED` tidak boleh mengubah nama penuh, alamat, nombor telefon, e-mel, gambar profil atau medan lain melalui operasi kemas kini profil biasa.
+4. Pengguna dengan access level `FULL` boleh mengubah medan yang dibenarkan oleh spesifikasi profil dan polisi pengesahan berkaitan.
+5. Perubahan National ID dan negara pengeluar National ID tidak boleh dilakukan melalui operasi kemas kini profil biasa. Pembetulan identiti mesti mengikuti proses khusus yang diluluskan.
+6. Nombor telefon dan e-mel baharu mesti disahkan sebelum digunakan sebagai identiti login atau pemulihan akaun.
+7. Perubahan profil mesti direkodkan dalam sejarah.
+8. Rekod perubahan sekurang-kurangnya mengandungi pengguna, jenis perubahan, masa perubahan dan nilai lama serta nilai baharu jika sesuai.
+9. Admin yang mempunyai authorization boleh menyemak sejarah perubahan mengikut skop.
+10. Perubahan profil tidak boleh mengubah `user_id`.
+11. Perubahan profil tidak boleh memadam sejarah identiti.
+12. Perubahan profil tidak boleh mengubah role, account status, access level, keahlian atau penyertaan Takaza secara automatik.
+13. Backend mesti menguatkuasakan sekatan medan yang sama seperti frontend.
+14. Permintaan perubahan yang tidak dibenarkan mesti ditolak oleh backend walaupun dihantar terus melalui API.
 
 ### 2.2 Pengasingan Profil dan Akaun
 
-Profil Ahbab dan akaun login ialah dua tanggungjawab yang berbeza.
+Profil Ahbab, authentication, account status dan authorization ialah tanggungjawab yang berasingan.
 
 Contoh:
 
-- Ahbab boleh mengemas kini alamat walaupun tidak mempunyai role Admin.
-- Ahbab boleh mengemas kini e-mel tertakluk kepada pengesahan.
-- Ahbab yang berstatus `DISABLED` tidak mendapat hak login hanya kerana berjaya mengemas kini e-mel.
+- Ahbab dengan access level `FULL` boleh mengurus medan profil yang dibenarkan mengikut spesifikasi profil.
+- Ahbab dengan access level `LIMITED` hanya boleh mengubah empat medan yang diluluskan.
+- Ahbab yang berstatus `DISABLED` tidak mendapat hak login hanya kerana berjaya mengemas kini identiti melalui proses khusus yang dibenarkan.
 - Perubahan profil tidak mengaktifkan semula akaun.
 - Perubahan profil tidak memulihkan role atau hubungan organisasi yang telah ditamatkan.
+- Perubahan alamat tidak memberikan role atau authorization secara automatik.
+- Perubahan e-mel atau telefon tidak membuktikan bahawa akaun layak mendapat FULL access.
+
+Akaun `DISABLED` atau `SUSPENDED` tidak boleh menggunakan sekatan `LIMITED` sebagai jalan untuk memintas larangan login atau akses.
 
 Rujukan authentication dan credential ialah `AUTH.md`.
+
+Rujukan access level, role dan permission ialah `UAC_MATRIX.md`.
+
+### 2.3 LIMITED Profile Access
+
+Akaun `ACTIVE + LIMITED` ialah akaun aktif dengan akses terhad.
+
+Pengguna yang layak boleh:
+
+- Log masuk tertakluk kepada authentication dan account eligibility.
+- Melihat profil sendiri.
+- Melihat status akaun dan status pendaftaran sendiri yang dibenarkan.
+- Melihat notifikasi yang berkaitan.
+- Mengemas kini Date of Birth.
+- Mengemas kini Gender.
+- Mengemas kini Marital Status.
+- Mengemas kini Employment Status.
+
+Pengguna `LIMITED` tidak boleh:
+
+- Mengakses modul operasi biasa.
+- Mengakses fungsi pentadbiran.
+- Melihat data pengguna lain.
+- Mengurus role atau access assignment.
+- Mengubah medan profil di luar empat medan yang diluluskan.
+
+Bagi pengguna dengan registration status `UNDER_REVIEW` dan access level `LIMITED`, empat medan tersebut boleh dikemas kini sementara menunggu semakan.
+
+Backend dan frontend mesti menggunakan peraturan kelayakan yang konsisten.
+
+Akaun `DISABLED` atau `SUSPENDED` kekal tidak layak untuk login biasa walaupun access level terdahulu ialah `LIMITED`.
+
+Rujukan lanjut: `UAC_MATRIX.md` dan `AUTH.md`.
+
 
 ## 3. Pengurusan Alamat Kediaman
 
@@ -394,6 +453,35 @@ Contoh:
 
 Peraturan keahlian dan penyertaan dirujuk kepada dokumen modul organisasi dan keputusan yang berkaitan.
 
+
+### 6.5 Archive dan Restore
+
+Archive dan Restore ialah tindakan pengurusan rekod yang mesti dibezakan daripada DISABLE, SUSPENDED dan REACTIVATE.
+
+Sistem tidak boleh menganggap:
+
+- Archive secara automatik bermaksud `DISABLED`.
+- Archive secara automatik bermaksud `SUSPENDED`.
+- Restore secara automatik bermaksud `REACTIVATE`.
+
+Sebelum Archive atau Restore digunakan sebagai operasi rasmi, spesifikasi dan pelaksanaan mesti menentukan:
+
+1. Perubahan sebenar yang berlaku kepada rekod.
+2. Kesan terhadap login dan sesi aktif.
+3. Kesan terhadap role dan access assignment.
+4. Kesan terhadap country dan organizational assignment.
+5. Kuasa yang diperlukan untuk tindakan tersebut.
+6. Sebab dan justifikasi yang wajib direkodkan.
+7. Notifikasi yang perlu dihantar.
+8. Audit event yang perlu diwujudkan.
+
+Archive dan Restore tidak boleh digunakan untuk memintas proses DISABLE, SUSPENDED atau REACTIVATE.
+
+Restore rekod tidak boleh secara automatik mengaktifkan semula akaun atau memulihkan role yang telah ditamatkan.
+
+Sehingga pemetaan dan tingkah laku tersebut diluluskan, Archive dan Restore mesti dianggap sebagai fungsi berasingan yang memerlukan pengesahan lanjut.
+
+
 ## 7. Account Activity History
 
 Ahbab boleh melihat sejarah aktiviti akaunnya sendiri.
@@ -603,6 +691,10 @@ Status pelaksanaan hendaklah disahkan berdasarkan kod, API, database, ujian dan 
 | Admin-Assisted Account Recovery | PENDING |
 | Recovery without email | PENDING |
 | Account Reactivation workflow | SEPARATE PROCESS — NEEDS VERIFICATION |
+| LIMITED profile field restrictions | REQUIRED — FOUR APPROVED FIELDS |
+| UNDER_REVIEW + LIMITED profile update | REQUIRED — NEEDS VERIFICATION |
+| Backend enforcement of LIMITED field allowlist | REQUIRED — NEEDS VERIFICATION |
+| Archive / Restore lifecycle mapping | PENDING POLICY AND IMPLEMENTATION VERIFICATION |
 
 Status di atas ialah status dokumentasi dan bukan pengesahan bahawa fungsi telah diuji atau tersedia di production.
 
