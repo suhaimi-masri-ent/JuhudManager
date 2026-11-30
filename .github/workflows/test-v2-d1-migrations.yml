@@ -60,7 +60,7 @@ jobs:
           rm -rf .wrangler/state/v3/d1
 
           echo "Starting fresh local D1 database."
-          echo "Each migration will be executed separately."
+          echo "Production D1 will not be accessed."
 
           for n in $(seq 1 32); do
             number=$(printf '%04d' "$n")
@@ -77,6 +77,22 @@ jobs:
             echo "TESTING: $file"
             echo "========================================"
 
+            # Migration 0009 references the designated
+            # bootstrap owner, so prepare a local fixture.
+            if [ "$n" -eq 9 ]; then
+              echo "Preparing local bootstrap owner fixture..."
+
+              if ! npx wrangler d1 execute juhudmanager-v2-db \
+                --local \
+                --config wrangler.jsonc \
+                --command "INSERT INTO users (user_id, full_name, email, account_status) VALUES ('6b3b4088-7e19-4efc-a942-387c7880460c', 'JUHUD MANAGER', 'al.masri.ent@gmail.com', 'DISABLED');"; then
+                echo "::error::Failed to prepare local bootstrap fixture."
+                exit 1
+              fi
+
+              echo "PASS: Local bootstrap owner fixture prepared."
+            fi
+
             if npx wrangler d1 execute juhudmanager-v2-db \
               --local \
               --config wrangler.jsonc \
@@ -88,7 +104,6 @@ jobs:
               echo ""
               echo "::error::FAILED MIGRATION: $file"
               echo "Exit code: $status"
-              echo ""
               echo "========== FAILED SQL FILE =========="
               cat "$file"
               echo "========== END FAILED SQL FILE =========="
