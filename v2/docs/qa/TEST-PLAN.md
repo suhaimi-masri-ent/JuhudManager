@@ -1,92 +1,121 @@
-# 📋 JuhudManager V2 — Test Plan
+# JuhudManager V2 — Test Plan
 
-> **Defines the QA testing strategy, scope, test environments, execution requirements, and verification approach for JuhudManager V2.**  
-> *Common testing reference for Developers, QA Testers, and Release Reviewers.*
-
----
-
-## 1. 🎯 Purpose
-
-This document establishes the standardized quality assurance framework for **JuhudManager V2**, ensuring all releases meet functional, security, and data integrity standards before deployment.
+> **QA Testing Strategy, Scope, Environments, Execution Requirements, and Verification Approach**  
+> *Target Audience: Developers, QA Testers, and Release Reviewers*
 
 ---
 
-## 2. 🏆 Testing Objectives
+## 1. Purpose
 
-The core objectives of QA testing are to verify that:
-
-1. **Requirement Alignment:** All implemented features behave according to approved requirements.
-2. **Auth Reliability:** Registration and authentication workflows are reliable and resilient.
-3. **Access Control:** Role-based and access-level restrictions are strictly enforced.
-4. **API Hardening:** Backend validation cannot be bypassed through direct API requests.
-5. **Data Integrity:** Database operations preserve relational and transactional integrity.
-6. **Auditability:** Audit records are accurately generated for relevant security and administrative actions.
-7. **Non-Regression:** Existing functionality is not broken by new changes.
-8. **Controlled Production Verification:** Live verification is performed only after authorized deployment.
+This document defines the QA testing strategy, scope, test environments, execution requirements, and verification approach for **JuhudManager V2**. It serves as the common testing reference for Developers, QA Testers, and Release Reviewers.
 
 ---
 
-## 3. 🔍 Testing Scope
+## 2. Testing Objectives
+
+The objectives of this test plan are to verify that:
+
+1. All implemented features behave according to approved requirements.
+2. Registration and authentication workflows are reliable.
+3. Role-based and access-level restrictions are enforced.
+4. Backend validation cannot be bypassed through direct API requests.
+5. Database operations preserve data integrity.
+6. Audit records are generated for relevant security and administrative actions.
+7. Existing functionality is not broken by new changes.
+8. Production verification is performed only after authorized deployment.
+
+---
+
+## 3. Testing Scope
 
 ### 3.1 Functional Testing
-* **Onboarding & Auth:** User registration, email verification & OTP, registration recovery, progress & status tracking, login & session management.
-* **User & Role Management:** User profile management, role & permission management, account status management.
-* **Administration & Governance:** Country management, Country Admin assignment, user management, registration management, administrative review workflows, and audit trail.
+- User registration
+- Email verification and OTP
+- Registration recovery
+- Registration progress and status
+- User profile management
+- Login and session management
+- Role and permission management
+- Country management
+- Country Admin assignment
+- User management
+- Registration management
+- Administrative review workflows
+- Audit trail
+- Account status management
 
 ### 3.2 Security Testing
-* **Access & Identity:** Authentication enforcement, authorization enforcement, Role-Based Access Control (RBAC), access-level restrictions, and user ownership validation.
-* **Abuse & Replay Protection:** OTP expiry and attempt limits, rate limiting, duplicate registration prevention, and session revocation.
-* **Data & Endpoint Protection:** Unauthorized API access, sensitive data exposure prevention, and identity claim protection.
+- Authentication enforcement
+- Authorization enforcement
+- Role-based access control (RBAC)
+- Access-level restrictions
+- User ownership validation
+- OTP expiry and attempt limits
+- Rate limiting
+- Duplicate registration prevention
+- Session revocation
+- Unauthorized API access
+- Sensitive data exposure
+- Identity claim protection
 
 ### 3.3 Database Testing
-* **Schema & Migrations:** Migration execution, migration ordering, foreign key integrity, and unique constraints.
-* **Transactions & Logic:** Database triggers, transaction atomicity, data consistency, audit record integrity, and identity reservation/release safeguards.
+- Migration execution
+- Migration ordering
+- Foreign key integrity
+- Unique constraints
+- Database triggers
+- Transaction atomicity
+- Data consistency
+- Audit record integrity
+- Identity reservation and release safeguards
 
 ### 3.4 Regression Testing
 Existing functionality must be retested whenever a code change may affect:
-- Authentication & Registration
-- Authorization & User Profiles
-- Administrative Functions
-- Database Relationships
-- API Contracts
-- Frontend Navigation
+- Authentication
+- Registration
+- Authorization
+- User profiles
+- Administrative functions
+- Database relationships
+- API contracts
+- Frontend navigation
 
 ---
 
-## 4. 🌐 Test Environments
+## 4. Test Environments
 
 | Environment | Purpose | Required Evidence |
 | :--- | :--- | :--- |
-| **`Local`** | Developer unit & feature testing | Console / test runner output |
-| **`CI`** | Automated regression testing | GitHub Actions workflow run URL |
-| **`Staging`** | Integrated workflow testing *(if available)* | Screenshots and execution logs |
-| **`Production`** | Authorized live smoke & sanity verification | Controlled live test evidence |
+| **Local** | Developer testing | Test output |
+| **CI** | Automated regression testing | GitHub Actions run |
+| **Staging** | Integrated workflow testing *(if available)* | Screenshots and logs |
+| **Production** | Authorized live verification | Live test evidence |
 
 > [!CAUTION]
-> **Production Safeguard:** Production tests must **never** introduce destructive changes or use uncontrolled test data.
+> Production tests must **not** introduce destructive changes or use uncontrolled test data.
 
 ---
 
-## 5. 🧪 Test Types
+## 5. Test Types
 
 | Test Type | Description |
 | :--- | :--- |
-| **Positive** | Valid inputs and authorized user/admin actions |
-| **Negative** | Invalid inputs, error handling, and unauthorized actions |
-| **Boundary** | Minimum, maximum, length, and expiry thresholds |
-| **Validation** | Required fields, data formats, and business rule checks |
-| **Security** | Authentication, RBAC, and backend authorization enforcement |
-| **Integration** | End-to-end interaction across frontend, API, and database |
-| **Regression** | Verification of previously working functionality after changes |
-| **Concurrency** | Simultaneous requests, idempotency, and race conditions |
-| **Migration** | Database schema upgrades and existing data integrity |
-| **Smoke** | Basic live service health and critical path availability |
+| **Positive** | Valid input and authorized actions |
+| **Negative** | Invalid input or unauthorized actions |
+| **Boundary** | Minimum, maximum, and expiry conditions |
+| **Validation** | Required fields, formats, and business rules |
+| **Security** | Authentication and authorization enforcement |
+| **Integration** | Interaction between frontend, API, and database |
+| **Regression** | Previously working functionality |
+| **Concurrency** | Simultaneous requests and race conditions |
+| **Migration** | Database schema and data integrity |
+| **Smoke** | Basic live service availability |
 
 ---
 
-## 6. 📝 Test Case Requirements
+## 6. Test Case Requirements
 
-Every test case in `TEST-CASE-CATALOG.md` must explicitly define:
+Every test case must explicitly define:
 
 - **Unique Test Case ID**
 - **Feature or Module**
@@ -94,7 +123,7 @@ Every test case in `TEST-CASE-CATALOG.md` must explicitly define:
 - **Priority**
 - **Preconditions**
 - **Test Data**
-- **User Role & Access Level**
+- **User Role and Access Level**
 - **User Actions**
 - **Administrator Actions** *(where applicable)*
 - **Input Conditions**
@@ -104,101 +133,108 @@ Every test case in `TEST-CASE-CATALOG.md` must explicitly define:
 - **Evidence Reference**
 
 > [!NOTE]
-> **Boolean Condition Rule:** `TRUE` and `FALSE` conditions—along with expected system behaviour for both—must be explicitly defined.
+> **`TRUE` and `FALSE` Conditions:** Boolean conditions and expected system behaviour for both states must be explicitly described.
 >
 > | Condition | Meaning |
-> | :---: | :--- |
-> | **`TRUE`** | Email already exists in the system |
-> | **`FALSE`** | Email does not exist in the system |
+> | :--- | :--- |
+
+| **`TRUE`** | Email already exists |
+| **`FALSE`** | Email does not exist |
 
 ---
 
-## 7. 📏 Test Execution Rules
+## 7. Test Execution Rules
 
 1. Execute tests using controlled test accounts and approved fixtures.
-2. Record actual observed results, never assumptions.
-3. Do not mark a test `PASS` based solely on source-code inspection.
-4. Document failed tests with clear, reproducible steps.
-5. Mark blocked tests accurately and explain the blocking dependency.
-6. Retest all failed cases after fixes are applied.
-7. Perform relevant regression tests after any code or schema change.
-8. Preserve verifiable evidence for significant test results.
-9. **Never** expose passwords, OTP values, or complete identity numbers in evidence.
-10. Do not perform unauthorized changes in production.
+2. Record actual results, not assumptions.
+3. Do not mark a test `PASS` based only on code inspection.
+4. Record failed tests with reproducible steps.
+5. Record blocked tests and explain the dependency.
+6. Retest failed cases after fixes.
+7. Perform relevant regression tests after changes.
+8. Preserve evidence for significant test results.
+9. Do not expose passwords, OTP values, or complete identity numbers in evidence.
+10. Do not perform unauthorized production changes.
 
 ---
 
-## 8. 📊 Test Result Status
+## 8. Test Result Status
 
-| Status | Result | Definition |
-| :---: | :--- | :--- |
-| 🟢 | **`PASS`** | Actual result matches the expected result |
-| 🔴 | **`FAIL`** | Actual result does not match the expected result |
-| 🟡 | **`BLOCKED`** | Test cannot proceed because of a dependency or environment issue |
-| ⚪ | **`NOT RUN`** | Test has not yet been executed |
-| ➖ | **`NOT APPLICABLE`** | Test does not apply to the current scope |
-
----
-
-## 9. 🚨 Severity Classification
-
-| Level | Severity | Description |
-| :---: | :--- | :--- |
-| 🔥 | **`Critical`** | Major security breach, data loss, or complete system failure |
-| 🟠 | **`High`** | Important feature failure or unauthorized access |
-| 🟡 | **`Medium`** | Functional failure with limited impact or available workaround |
-| 🔵 | **`Low`** | Minor defect, cosmetic flaw, or usability issue |
-| ℹ️ | **`Informational`** | Observation, edge-case note, or improvement suggestion |
+| Status | Definition |
+| :--- | :--- |
+| **`PASS`** | Actual result matches expected result |
+| **`FAIL`** | Actual result does not match expected result |
+| **`BLOCKED`** | Test cannot proceed because of a dependency |
+| **`NOT RUN`** | Test has not been executed |
+| **`NOT APPLICABLE`** | Test does not apply to the current scope |
 
 ---
 
-## 10. 🚦 Entry & Exit Criteria
+## 9. Severity Classification
 
-### 📥 Entry Criteria (Testing May Begin When)
-- [ ] The relevant implementation is available in the target environment.
-- [ ] Required test data and fixtures are prepared.
-- [ ] Required environment is accessible and stable.
-- [ ] Upstream/downstream dependencies are available.
-- [ ] Expected system behaviour is documented.
+| Severity | Description |
+| :--- | :--- |
+| **`Critical`** | Major security breach, data loss, or complete system failure |
+| **`High`** | Important feature failure or unauthorized access |
+| **`Medium`** | Functional failure with limited impact |
+| **`Low`** | Minor defect or usability issue |
+| **`Informational`** | Observation or improvement suggestion |
+
+---
+
+## 10. Entry Criteria
+
+Testing may begin when:
+
+- [ ] The relevant implementation is available.
+- [ ] Required test data is prepared.
+- [ ] Required environment is accessible.
+- [ ] Dependencies are available.
+- [ ] Expected behaviour is documented.
 - [ ] Relevant acceptance criteria are defined.
 
-### 📤 Exit Criteria (Testing Scope Is Complete When)
+---
+
+## 11. Exit Criteria
+
+A testing scope may be considered complete when:
+
 - [ ] All mandatory test cases have been executed.
-- [ ] All `Critical` and `High` severity failures are resolved or formally accepted.
-- [ ] All previously failed cases have been retested and verified.
+- [ ] `Critical` and `High` severity failures are resolved or formally accepted.
+- [ ] Failed cases have been retested.
 - [ ] Required regression tests pass.
-- [ ] Execution evidence is recorded in `TEST-EXECUTION-LOG.md`.
-- [ ] Any outstanding limitations are documented.
-- [ ] Acceptance criteria in `ACCEPTANCE-CRITERIA.md` are satisfied.
+- [ ] Evidence is recorded.
+- [ ] Outstanding limitations are documented.
+- [ ] Acceptance criteria are satisfied.
 
 > [!IMPORTANT]
-> **Release Gate:** A successful automated CI run alone does **not** establish complete feature acceptance.
+> A successful CI run alone does **not** establish complete feature acceptance.
 
 ---
 
-## 11. 🚀 Production Verification Protocol
+## 12. Production Verification
 
-Production verification requires **explicit prior approval**. Before executing any verification in production:
+Production verification requires explicit approval. Before production verification:
 
-1. **Target Confirmation:** Confirm the exact target production environment.
-2. **Account Verification:** Confirm the designated, controlled test account.
-3. **Non-Destructive Check:** Confirm the test does not modify or delete protected live data.
-4. **Deployment Authorization:** Confirm any required deployment or migration has been formally authorized.
-5. **Rollback Readiness:** Prepare rollback or recovery procedures where applicable.
+1. Confirm the target environment.
+2. Confirm the intended test account.
+3. Confirm the test does not modify or delete protected data.
+4. Confirm any required deployment or migration has been authorized.
+5. Prepare rollback or recovery considerations where applicable.
 
-> Record the **production verification date**, **executed test case IDs**, **final results**, and **sanitized evidence** in `TEST-EXECUTION-LOG.md`.
-
----
-
-## 12. 🔗 Related Documents
-
-* [`README.md`](./README.md) — QA documentation overview and instructions
-* [`TEST-CASE-CATALOG.md`](./TEST-CASE-CATALOG.md) — Detailed test cases, inputs, and expected results
-* [`TEST-EXECUTION-LOG.md`](./TEST-EXECUTION-LOG.md) — Actual test execution records and evidence
-* [`ACCEPTANCE-CRITERIA.md`](./ACCEPTANCE-CRITERIA.md) — Functional, security, and business acceptance criteria
+> Record the **production verification date**, **test case IDs**, **results**, and **evidence**.
 
 ---
 
-## 13. 🔄 Maintenance
+## 13. Related Documents
 
-This Test Plan must be reviewed and updated whenever **testing scope**, **system architecture**, **security requirements**, or **approved business rules** change.
+- [`README.md`](./README.md)
+- [`TEST-CASE-CATALOG.md`](./TEST-CASE-CATALOG.md)
+- [`TEST-EXECUTION-LOG.md`](./TEST-EXECUTION-LOG.md)
+- [`ACCEPTANCE-CRITERIA.md`](./ACCEPTANCE-CRITERIA.md)
+
+---
+
+## 14. Maintenance
+
+This plan must be reviewed whenever testing scope, architecture, security requirements, or approved business rules change.
