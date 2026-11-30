@@ -40,6 +40,7 @@ jobs:
           node --check web/assets/js/registration.js
           node --check web/assets/js/dashboard.js
           node --check web/assets/js/super-admin-registration-settings.js
+          node --check web/assets/js/registration-cancellation.js
 
       - name: Run unit tests
         run: npm test
