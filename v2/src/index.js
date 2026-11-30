@@ -8,6 +8,7 @@ import { handleLoginRequest } from "./routes/login.js";
 import { handlePasswordChangeRequest } from "./routes/password-change.js";
 import { handleSessionRequest } from "./routes/session.js";
 import { handleProfileRequest } from "./routes/profile.js";
+import { handleAdminMethodBRegistrationRequest } from "./routes/admin-method-b-registrations.js";
 import { handleAdminRegistrationRequest } from "./routes/admin-registrations.js";
 import { handleAdminRegistrationCancellationRequest } from "./routes/admin-registration-cancellation.js";
 
@@ -176,6 +177,14 @@ export default {
 
         if (!response) {
           response = await handlePasswordChangeRequest(
+            request,
+            env,
+            url
+          );
+        }
+
+        if (!response) {
+          response = await handleAdminMethodBRegistrationRequest(
             request,
             env,
             url
