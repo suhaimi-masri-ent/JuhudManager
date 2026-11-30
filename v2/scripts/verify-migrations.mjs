@@ -2,13 +2,14 @@
 import { DatabaseSync } from "node:sqlite";
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync
 } from "node:fs";
 import { resolve, join } from "node:path";
+import assert from "node:assert/strict";
 
 const MIGRATIONS_DIR = resolve("migrations");
+const EXPECTED_MIGRATION_COUNT = 32;
 
 const BOOTSTRAP_USER = {
   userId: "6b3b4088-7e19-4efc-a942-387c7880460c",
@@ -16,8 +17,40 @@ const BOOTSTRAP_USER = {
   email: "al.masri.ent@gmail.com"
 };
 
+function pass(message) {
+  console.log(`PASS: ${message}`);
+}
+
+function fail(message) {
+  throw new Error(message);
+}
+
+function expectRejected(action, expectedMessage, label) {
+  let error;
+
+  try {
+    action();
+  } catch (caught) {
+    error = caught;
+  }
+
+  if (!error) {
+    fail(`${label}: operation was unexpectedly allowed.`);
+  }
+
+  if (!String(error.message).includes(expectedMessage)) {
+    fail(
+      `${label}: unexpected error.\n` +
+      `Expected: ${expectedMessage}\n` +
+      `Received: ${error.message}`
+    );
+  }
+
+  pass(label);
+}
+
 if (!existsSync(MIGRATIONS_DIR)) {
-  throw new Error("Migration directory not found: " + MIGRATIONS_DIR);
+  fail(`Migration directory not found: ${MIGRATIONS_DIR}`);
 }
 
 const files = readdirSync(MIGRATIONS_DIR)
@@ -28,25 +61,37 @@ const files = readdirSync(MIGRATIONS_DIR)
     return numberA - numberB;
   });
 
-if (files.length !== 20) {
-  throw new Error(
-    `Expected 20 migration files, found ${files.length}.`
+assert.equal(
+  files.length,
+  EXPECTED_MIGRATION_COUNT,
+  `Expected ${EXPECTED_MIGRATION_COUNT} migration files, found ${files.length}.`
+);
+
+for (let index = 0; index < EXPECTED_MIGRATION_COUNT; index++) {
+  const expectedNumber = index + 1;
+  const actualNumber = Number(files[index].match(/^\d+/)[0]);
+
+  assert.equal(
+    actualNumber,
+    expectedNumber,
+    `Migration sequence error: expected ${expectedNumber}, found ${actualNumber}.`
   );
 }
+
+pass(`Migration sequence 0001-${String(EXPECTED_MIGRATION_COUNT).padStart(4, "0")} is complete.`);
 
 const db = new DatabaseSync(":memory:");
 
 try {
   db.exec("PRAGMA foreign_keys = ON;");
 
-  console.log("Starting isolated in-memory SQLite test.");
+  console.log("");
+  console.log("Starting isolated in-memory SQLite migration test.");
   console.log("Production D1 is NOT connected.");
 
   for (const file of files) {
     const migrationNumber = Number(file.match(/^\d+/)[0]);
 
-    // Migration 0009 references a designated bootstrap user.
-    // Create a local fixture immediately before applying it.
     if (migrationNumber === 9) {
       db.prepare(`
         INSERT INTO users (
@@ -62,7 +107,7 @@ try {
         BOOTSTRAP_USER.email
       );
 
-      console.log("Prepared local bootstrap fixture.");
+      pass("Local bootstrap owner fixture prepared.");
     }
 
     const sql = readFileSync(
@@ -75,7 +120,7 @@ try {
       db.exec(sql);
       db.exec("COMMIT;");
 
-      console.log("PASS:", file);
+      pass(file);
     } catch (error) {
       try {
         db.exec("ROLLBACK;");
@@ -93,9 +138,58 @@ try {
     "PRAGMA integrity_check;"
   ).all();
 
+  assert.equal(
+    integrity.length,
+    1,
+    "SQLite integrity check returned an unexpected result."
+  );
+
+  assert.equal(
+    integrity[0].integrity_check,
+    "ok",
+    "SQLite integrity check failed."
+  );
+
+  pass("SQLite integrity check.");
+
   const foreignKeys = db.prepare(
     "PRAGMA foreign_key_check;"
   ).all();
+
+  assert.equal(
+    foreignKeys.length,
+    0,
+    `Foreign key violations detected: ${JSON.stringify(foreignKeys)}`
+  );
+
+  pass("Foreign key integrity check.");
+
+  const requiredTriggers = [
+    "trg_registration_review_transition_guard",
+    "trg_method_b_manual_identity_verification_guard",
+    "trg_method_b_review_country_admin_guard",
+    "trg_registration_rejection_revoke_sessions",
+    "trg_registration_cancellation_protected_target_guard"
+  ];
+
+  const triggerQuery = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM sqlite_schema
+    WHERE type = 'trigger'
+      AND name = ?
+  `);
+
+  for (const triggerName of requiredTriggers) {
+    const result = triggerQuery.get(triggerName);
+
+    assert.equal(
+      result.count,
+      1,
+      `Required trigger is missing: ${triggerName}`
+    );
+
+    pass(`Required trigger exists: ${triggerName}`);
+  }
 
   const profileColumns = db.prepare(
     "PRAGMA table_info(user_profiles);"
@@ -117,12 +211,27 @@ try {
     column => !profileColumns.includes(column)
   );
 
+  assert.equal(
+    missingColumns.length,
+    0,
+    `Missing Profile columns: ${missingColumns.join(", ")}`
+  );
+
+  pass("Required Profile columns.");
+
   const addressHistory = db.prepare(`
     SELECT name
-    FROM sqlite_master
+    FROM sqlite_schema
     WHERE type = 'table'
       AND name = 'user_profile_address_history'
   `).get();
+
+  assert.ok(
+    addressHistory,
+    "Address history table is missing."
+  );
+
+  pass("Profile address history table.");
 
   const bootstrapState = db.prepare(`
     SELECT bootstrap_status
@@ -130,37 +239,168 @@ try {
     WHERE bootstrap_id = 1
   `).get();
 
-  console.log("\n--- Verification ---");
-  console.log("Integrity:", integrity);
-  console.log("Foreign key violations:", foreignKeys);
-  console.log("Missing Profile columns:", missingColumns);
-  console.log("Address history table:", Boolean(addressHistory));
-  console.log("Bootstrap state:", bootstrapState);
+  assert.equal(
+    bootstrapState?.bootstrap_status,
+    "PENDING",
+    "Bootstrap state is invalid."
+  );
 
-  if (
-    integrity.length !== 1 ||
-    integrity[0].integrity_check !== "ok"
-  ) {
-    throw new Error("SQLite integrity check failed.");
+  pass("Bootstrap state.");
+
+  // -------------------------------------------------------
+  // Migration 0032: behavioral protection tests
+  // -------------------------------------------------------
+
+  console.log("");
+  console.log("Testing registration cancellation protections.");
+
+  const actorId = "test-super-admin-actor";
+
+  db.prepare(`
+    INSERT INTO users (
+      user_id,
+      full_name,
+      email,
+      account_status
+    )
+    VALUES (?, ?, NULL, 'DISABLED')
+  `).run(actorId);
+
+  db.prepare(`
+    INSERT INTO user_roles (user_id, role_id)
+    VALUES (?, 'role-super-admin')
+  `).run(actorId);
+
+  // The bootstrap owner must never be cancellable.
+  // The email is cleared only inside this isolated test DB
+  // so the earlier cancellation prerequisites are satisfied.
+  db.prepare(`
+    UPDATE users
+    SET email = NULL
+    WHERE user_id = ?
+  `).run(BOOTSTRAP_USER.userId);
+
+  const insertReview = db.prepare(`
+    INSERT INTO user_registration_reviews (user_id)
+    VALUES (?)
+  `);
+
+  const protectedSuperAdminId = "test-protected-super-admin";
+  const activeSessionUserId = "test-active-session-user";
+  const normalUserId = "test-normal-cancellation-user";
+
+  for (const userId of [
+    protectedSuperAdminId,
+    activeSessionUserId,
+    normalUserId
+  ]) {
+    db.prepare(`
+      INSERT INTO users (
+        user_id,
+        full_name,
+        email,
+        account_status
+      )
+      VALUES (?, ?, NULL, 'DISABLED')
+    `).run(userId);
+
+    insertReview.run(userId);
   }
 
-  if (foreignKeys.length > 0) {
-    throw new Error("Foreign key check failed.");
-  }
+  db.prepare(`
+    INSERT INTO user_roles (user_id, role_id)
+    VALUES (?, 'role-super-admin')
+  `).run(protectedSuperAdminId);
 
-  if (missingColumns.length > 0) {
-    throw new Error("Required Profile columns are missing.");
-  }
+  db.prepare(`
+    INSERT INTO user_sessions (
+      session_id,
+      user_id,
+      token_hash,
+      device_type,
+      expires_at
+    )
+    VALUES (
+      'test-active-session',
+      ?,
+      'test-session-token-hash',
+      'OTHER',
+      '2099-01-01T00:00:00.000Z'
+    )
+  `).run(activeSessionUserId);
 
-  if (!addressHistory) {
-    throw new Error("Address history table is missing.");
-  }
+  const cancelRegistration = userId => {
+    db.prepare(`
+      UPDATE user_registration_reviews
+      SET
+        registration_status = 'CANCELLED',
+        reviewed_by = ?,
+        reviewed_at = '2026-11-30T00:00:00.000Z',
+        cancellation_reason = 'Automated migration protection test'
+      WHERE user_id = ?
+    `).run(actorId, userId);
+  };
 
-  if (bootstrapState?.bootstrap_status !== "PENDING") {
-    throw new Error("Bootstrap state is invalid.");
-  }
+  expectRejected(
+    () => cancelRegistration(BOOTSTRAP_USER.userId),
+    "The protected bootstrap owner cannot be cancelled.",
+    "Bootstrap owner cancellation is blocked"
+  );
 
-  console.log("\nSUCCESS: All 20 migrations passed.");
+  expectRejected(
+    () => cancelRegistration(protectedSuperAdminId),
+    "A SUPER_ADMIN account cannot be cancelled.",
+    "SUPER_ADMIN cancellation is blocked"
+  );
+
+  expectRejected(
+    () => cancelRegistration(activeSessionUserId),
+    "All active sessions must be revoked before registration cancellation.",
+    "Cancellation with an active session is blocked"
+  );
+
+  // A normal eligible registration can still be cancelled.
+  cancelRegistration(normalUserId);
+
+  const normalRegistration = db.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(normalUserId);
+
+  assert.equal(
+    normalRegistration?.registration_status,
+    "CANCELLED",
+    "A normal eligible registration could not be cancelled."
+  );
+
+  const cancellationAudit = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM audit_logs
+    WHERE action = 'REGISTRATION_CANCELLED'
+      AND entity_id = ?
+  `).get(normalUserId);
+
+  assert.equal(
+    cancellationAudit.count,
+    1,
+    "Normal cancellation did not create exactly one audit record."
+  );
+
+  pass("Eligible normal registration can be cancelled and audited.");
+
+  // -------------------------------------------------------
+  // Final result
+  // -------------------------------------------------------
+
+  console.log("");
+  console.log("========================================");
+  console.log("SUCCESS: All migration checks passed.");
+  console.log(`Migrations tested: ${files.length}`);
+  console.log("Foreign key violations: 0");
+  console.log("Migration 0032 behavioral tests: 4 passed");
+  console.log("Production D1 accessed: NO");
+  console.log("========================================");
 } finally {
   db.close();
 }
