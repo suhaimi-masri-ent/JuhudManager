@@ -1048,21 +1048,39 @@ Pengesahan perlu dibuat melalui:
 
 Dokumen ini mesti dibaca bersama:
 
-- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `UAC_MATRIX.md`
-- `V2_DESIGN_CHECKPOINT.md`
-- `V2_IMPLEMENTATION_STATUS.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+### Governance and Decisions
 - `MASTER_DECISION_REGISTER.md`
 - `OPEN_DECISIONS_REGISTER.md`
+
+### Registration and User Lifecycle
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
+
+### Authorization and Module Specifications
+- `UAC_MATRIX.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
 - `MODULE_REQUIREMENTS.md`
+
+### Supporting Specifications
+- `AUDIT_NOTIFICATION_SPEC_V2.md`
+- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+
+### Implementation and QA
+- `V2_IMPLEMENTATION_STATUS.md`
+- `qa/README.md`
+- `qa/ACCEPTANCE-CRITERIA.md`
+- `qa/TEST-PLAN.md`
+- `qa/TEST-CASE-CATALOG.md`
+- `qa/TEST-EXECUTION-LOG.md`
 
 Jika terdapat percanggahan:
 
 1. Keputusan terkini yang telah dipersetujui menjadi asas polisi.
 2. UAC menjadi rujukan authorization dan access scope.
-3. Registration lifecycle specification menjadi rujukan lifecycle terperinci.
+3. Registration-to-User Lifecycle Specification menjadi rujukan lifecycle terperinci.
 4. Schema dan kod sebenar digunakan untuk menilai status implementasi.
 5. Perubahan polisi mesti direkodkan dalam decision register berkaitan.
 
@@ -1092,6 +1110,7 @@ Jika terdapat percanggahan:
 - Jangan membina semula jadual yang sudah wujud tanpa audit schema.
 - Jangan menyatakan fungsi sebagai IMPLEMENTED tanpa bukti kod dan ujian.
 - Jangan melakukan permanent removal tanpa kuasa, dependency checks dan audit.
+- Issue #11 kekal khusus kepada duplicate dan abandoned registrations. Isu Registration Management, User Management, UAC, Account Lifecycle dan Audit/Notification mesti diuruskan melalui isu berasingan yang saling dirujuk, bukan digabungkan ke dalam Issue #11.
 
 ---
 
