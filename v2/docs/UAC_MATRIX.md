@@ -1,13 +1,14 @@
+# JuhudManager V2 — User Access Control Matrix (UAC)
 
-# JUHUDMANAGER V2 — USER ACCESS CONTROL MATRIX (UAC)
-
-**Document ID:** UAC-V2  
-**Version:** 2.2 — Registration and LIMITED Access Alignment  
-**Status:** REQUIREMENTS BASELINE — FOR REVIEW  
-**Scope:** Authentication, account access, system roles, administrative appointments, delegation, resource permissions and authorization  
-**Applies to:** JuhudManager V2  
-**Last Updated:** 29 November 2026  
-**Repository Path:** `v2/docs/UAC_MATRIX.md`
+| Atribut | Maklumat |
+| :--- | :--- |
+| **Document ID** | `UAC-V2` |
+| **Version** | `v2.2` — *Registration and LIMITED Access Alignment* |
+| **Status** | 🟡 *Requirements Baseline — For Review* |
+| **Applies To** | JuhudManager V2 |
+| **Last Updated** | 29 November 2026 |
+| **Repository Path** | `v2/docs/UAC_MATRIX.md` |
+| **Scope** | Authentication, account access, system roles, administrative appointments, delegation, resource permissions and authorization |
 
 ---
 
@@ -92,6 +93,7 @@ Any permitted account recovery, email verification or security process must use 
 
 An appointment or role remaining in the database does not override a disabled or suspended account.
 
+
 ### 3.3 Access Levels
 
 Access Level is a derived authorization state, not a database role.
@@ -99,36 +101,48 @@ Access Level is a derived authorization state, not a database role.
 | Access Level | Condition | Baseline Access |
 |---|---|---|
 | `PUBLIC` | No authenticated session | Public registration and authentication endpoints |
-| `LIMITED` | Eligible account permitted to access its own basic profile while awaiting the required review or approval | Own basic profile view and permitted basic profile updates only |
-| `FULL` | Registration approved and account active | Functions permitted by assigned roles, appointments and resource relationships |
+| `LIMITED` | Eligible authenticated account with restricted access pending the required review, role assignment or access assignment | Own basic profile, permitted profile updates, own applicable status and relevant notifications |
+| `FULL` | Account is `ACTIVE` and has completed the applicable approval and access-assignment requirements | Functions permitted by assigned roles, appointments and resource relationships |
 
 `LIMITED` does not mean that every `DISABLED` or `SUSPENDED` account may log in.
 
+`LIMITED` is not a role and must not be stored or interpreted as a role assignment.
+
+`ACTIVE + LIMITED` is a valid account state. It does not grant FULL or operational access.
+
+An account may become `ACTIVE + LIMITED` after successful Method B activation. Subsequent role and access assignment is a separate Admin process.
+
+`FULL` must not be granted merely because an account is active or a registration has been approved. The applicable role, appointment, scope and authorization requirements must also be satisfied.
+
 The system must distinguish an eligible pending-review account from an account disabled or suspended for security, administrative or other reasons.
 
-`LIMITED` is not a role and must not be stored or interpreted as a role assignment.
+
 
 ### 3.4 LIMITED Access
 
 A LIMITED user may only:
 
 - View their own basic profile.
-- Update permitted basic fields in their own profile.
+- Update the permitted basic profile fields listed below.
+- View their own applicable account or registration status.
+- View relevant notifications concerning their own account or registration.
 
-The permitted basic profile fields are:
+The complete permitted basic profile field allowlist is:
 
-- Full Name.
 - Date of Birth.
-- Residential Address.
-- Profile Photo.
+- Gender.
+- Marital Status.
+- Employment Status.
+
+No other ordinary profile field may be updated through LIMITED access.
 
 The following restrictions apply:
 
 - The user may only access their own profile.
 - The user must not access another user's profile or private records.
-- The user must not edit National ID or issuing-country identity details.
-- The user must not change email or WhatsApp through ordinary profile editing.
-- Email and WhatsApp changes must use their separate verification workflows.
+- The user must not edit Full Name, Residential Address, Profile Photo, National ID or issuing-country identity details.
+- The user must not change email, phone or WhatsApp through ordinary profile editing.
+- Email and phone/WhatsApp changes must use their separate verification workflows.
 - The user must not access Jemaah operational functions.
 - The user must not access Takaza operational functions.
 - The user must not access Syukbah operational functions.
@@ -140,18 +154,44 @@ The following restrictions apply:
 
 The following functions are not part of the LIMITED baseline:
 
-- Viewing registration status as a separate registration-management function.
-- Changing passwords.
-- Managing or terminating sessions.
-- Completing registration actions.
+- Access to Registration Management.
+- Access to another applicant's registration.
 - Managing identity claims.
-- Submitting administrative requests through protected operational modules.
+- Approving or rejecting registrations.
+- Assigning roles or access levels.
+- Managing or terminating other users' sessions.
+- Performing administrative recovery or account reactivation.
+
+A LIMITED user may view their own applicable registration status. This does not grant access to the separate applicant-facing Registration Status Tracking portal or any other applicant's information.
 
 Authentication, logout and security endpoints may be made available only where strictly necessary to establish or terminate a session. Their availability does not grant additional application access.
 
+An account with status `DISABLED` or `SUSPENDED` must not obtain LIMITED access.
+
+#### Backend Enforcement
+
 All LIMITED restrictions must be enforced by the backend/API. Hiding menu items or buttons on the frontend is not sufficient.
 
-An account with status `DISABLED` or `SUSPENDED` must not obtain LIMITED access.
+The backend must:
+
+- Verify the authenticated user's account status.
+- Verify eligibility for LIMITED access.
+- Verify ownership using the authenticated server-side user identity.
+- Enforce the exact four-field allowlist.
+- Reject unauthorized changes to identity, credentials, role, access level and account status.
+- Prevent access to other users' records through search, listing, filtering or indirect relationships.
+- Record relevant profile changes and audit information.
+
+The backend eligibility rules and frontend controls must be consistent.
+
+#### Under Review and Limited
+
+An eligible account with registration status `UNDER_REVIEW`, account status `ACTIVE` and access level `LIMITED` may update only the four approved fields while awaiting review.
+
+This permission does not grant access to operational modules or administrative functions.
+
+An account that is `DISABLED` or `SUSPENDED` must not use this exception.
+
 
 ### 3.5 FULL Access
 
@@ -870,32 +910,56 @@ The order of checks must not permit a later layer to override a failed authentic
 
 Registration Method A and Method B must be treated as separate registration paths.
 
-### 11.1 Method A — Registration with Email
 
-1. User submits the initial registration using email.
+### 11.1 Method A — Registration with a Verifiable Email
+
+1. Applicant submits the initial registration using an email address that can be verified.
 2. System checks for an existing registration or conflicting identity.
 3. System creates or resumes the appropriate registration record.
 4. Email OTP is requested and verified.
-5. National ID and WhatsApp may be added later through their respective controlled verification workflows.
-6. Registration proceeds to the applicable review or approval stage.
-7. An eligible user may receive LIMITED access while awaiting the required review.
-8. LIMITED access remains restricted to own basic profile view and permitted updates.
+5. WhatsApp or phone number is optional and is not mandatory for Method A.
+6. National ID may be added and verified later through the applicable identity-verification workflow.
+7. Registration proceeds through the applicable review and approval process.
+8. Email verification alone does not constitute identity verification or registration approval.
+9. Email verification alone does not automatically activate an account or grant FULL access.
+10. The exact Method A account creation, password establishment and activation sequence remains OPEN under ODR-017.
 
-National ID and WhatsApp must not be mandatory fields for starting Method A.
+Method A must not automatically inherit the Method B activation-code process.
 
-Email verification does not automatically verify National ID or WhatsApp.
+Any interim LIMITED access must satisfy Section 3.4 and the applicable account-state eligibility rules.
 
-### 11.2 Method B — Registration without Email and WhatsApp
+National ID and phone/WhatsApp must not be mandatory fields for starting Method A.
 
-1. User submits registration using National ID and password.
+
+
+### 11.2 Method B — Registration without a Verifiable Email
+
+1. Applicant submits registration using the Method B identity-registration process.
 2. System checks for an existing registration or identity conflict.
 3. System creates or resumes the appropriate registration record.
-4. National ID is subject to Admin verification.
-5. The account remains subject to the applicable review and approval process.
-6. The account must not receive FULL access before the required Admin verification and approval.
-7. Any permitted interim access must follow the LIMITED restrictions in Section 3.4.
+4. National ID is subject to identity verification.
+5. A phone number or WhatsApp account is optional.
+6. An email address is not required to retain a Method B account.
+7. Identity verification may be conducted face-to-face or remotely.
+8. Verification may be performed by a Country Admin or an officially appointed Registration Officer acting within the documented appointment scope.
+9. Registration approval must be performed by an Admin with the appropriate authority.
+10. Identity verification and registration approval must be recorded as separate decisions.
+11. After minimum identity verification requirements are satisfied and an authorized Admin approves registration, the system creates the account.
+12. The user receives a one-time activation code through an approved secure handover or delivery process.
+13. Where the applicant has no usable contact channel, secure in-person handover may be used.
+14. The user privately establishes their own permanent password through the activation process.
+15. Admin must not see, choose or set the user's permanent password.
+16. After successful activation, the account starts with status `ACTIVE` and access level `LIMITED`.
+17. Admin subsequently reviews and assigns the appropriate role and access level through the applicable authorization process.
 
-Email and WhatsApp must not be mandatory fields for starting Method B.
+`ACTIVE + LIMITED` does not grant FULL or operational access.
+
+The activation code must be single-use. Its expiry, retry limits, reissue and detailed security controls remain subject to ODR-019.
+
+The final Method B login identifier and authentication process remain OPEN under ODR-018.
+
+Email and phone/WhatsApp must not be mandatory fields for starting or retaining Method B.
+
 
 ### 11.3 Duplicate and Identity Conflict Handling
 
@@ -910,14 +974,15 @@ For both registration methods:
 - All identity conflict decisions must be audited.
 - Expired registration and identity release must be handled as separate processes.
 
+
 ### 11.4 Registration Review and Access
 
-Registration statuses must remain distinct from account statuses.
+Registration status, account status and access level must remain separate concepts.
 
-The registration lifecycle may include:
+The registration lifecycle includes the applicable states defined by the Registration Lifecycle specification, including:
 
 - `AWAITING_EMAIL_VERIFICATION`
-- `PENDING_REVIEW`
+- `UNDER_REVIEW`
 - `APPROVED`
 - `REJECTED`
 - `EXPIRED`
@@ -929,17 +994,53 @@ The account lifecycle includes:
 - `DISABLED`
 - `SUSPENDED`
 
-The access level includes:
+The access-level lifecycle includes:
 
 - `PUBLIC`
 - `LIMITED`
 - `FULL`
 
-These values must not be treated as interchangeable.
+The system must not treat registration approval, account creation, account activation, password establishment, role assignment and access-level assignment as one automatic action.
 
-Approval of registration does not automatically grant every functional appointment or resource permission.
+For Method B:
 
-A user must receive the appropriate role and authorization through the applicable process.
+- Registration approval follows the required identity verification.
+- Account creation follows registration approval.
+- Account activation follows successful one-time activation-code use and user-controlled password establishment.
+- Successful activation starts the account at `ACTIVE + LIMITED`.
+- Role and access assignment follows a separate authorized Admin review.
+
+For Method A, the account creation and activation sequence remains subject to ODR-017.
+
+The following authorization requirements apply:
+
+- The frontend must never be the sole authorization control.
+- Sensitive administrative actions must create audit records.
+- Ownership and authorship restrictions must be enforced by the API.
+- Required second-Admin approval or justification must be enforced by the API.
+- Resource identifiers supplied by clients must be checked against actual authorization.
+- Error responses must not disclose private information about inaccessible resources.
+- Authorization decisions must be consistent across API routes.
+- Account status must be checked on every protected request or through an equivalent secure mechanism that cannot retain stale access after disablement or suspension.
+- Appointment expiry and revocation must take effect without relying on the client to refresh its interface.
+- Approval and consent records must be verified from trusted server-side data.
+- APIs must not permit a user to approve their own action where independent approval is required.
+- APIs must not allow submitted immutable records to be overwritten.
+- Historical access must not automatically grant operational write permission.
+- Bulk operations must apply authorization to every affected record.
+- Background jobs and scheduled tasks must enforce equivalent scope and permission rules.
+- Any system-initiated action must be distinguishable from a human actor in audit records.
+- LIMITED profile endpoints must verify ownership using the authenticated server-side user identity.
+- LIMITED profile update endpoints must enforce the exact field allowlist in Section 3.4.
+- LIMITED endpoints must reject attempts to update unauthorized identity, credential, role, account-status or access-level fields.
+- LIMITED endpoints must not expose other users' records through search, listing, filtering or indirect relationships.
+- Registration Method A must not require National ID or phone/WhatsApp at initial submission.
+- Registration Method B must not require email or phone/WhatsApp at initial submission.
+- Registration and resume endpoints must apply duplicate detection, idempotency and identity conflict controls.
+- Identity release must use an authorized workflow and preserve audit history.
+
+The exact Method B login identifier and authentication requirements remain subject to ODR-018.
+
 
 ### 11.5 Rejection
 
