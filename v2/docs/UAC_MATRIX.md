@@ -104,18 +104,33 @@ Access Level is a derived authorization state, not a database role.
 | `LIMITED` | Eligible authenticated account with restricted access pending the required review, role assignment or access assignment | Own basic profile, permitted profile updates, own applicable status and relevant notifications |
 | `FULL` | Account is `ACTIVE` and has completed the applicable approval and access-assignment requirements | Functions permitted by assigned roles, appointments and resource relationships |
 
-`LIMITED` does not mean that every `DISABLED` or `SUSPENDED` account may log in.
 
-`LIMITED` is not a role and must not be stored or interpreted as a role assignment.
+`LIMITED` is not a system role and must not be stored or interpreted as a role assignment.
 
-`ACTIVE + LIMITED` is a valid account state. It does not grant FULL or operational access.
+`ACTIVE + LIMITED` is a valid account state. It represents an activated account with restricted application access.
 
-An account may become `ACTIVE + LIMITED` after successful Method B activation. Subsequent role and access assignment is a separate Admin process.
+For Method B, the required sequence is:
 
-`FULL` must not be granted merely because an account is active or a registration has been approved. The applicable role, appointment, scope and authorization requirements must also be satisfied.
+1. Identity verification completed.
+2. Registration approved by an authorized Admin.
+3. User account created.
+4. One-time activation code issued and securely delivered.
+5. User establishes their own password.
+6. Account activation completed.
+7. Account starts as `ACTIVE + LIMITED`.
+8. Role and access assignment follows a separate authorized Admin review.
 
-The system must distinguish an eligible pending-review account from an account disabled or suspended for security, administrative or other reasons.
+`ACTIVE + LIMITED` does not grant FULL or operational access.
 
+An eligible account with registration status `UNDER_REVIEW`, account status `ACTIVE` and access level `LIMITED` may update only the four approved basic profile fields while awaiting review.
+
+`FULL` must not be granted merely because an account is active, registration has been approved or activation has been completed.
+
+FULL access requires the applicable role, appointment, organizational scope, resource permission and authorization requirements.
+
+Method A activation sequence remains subject to ODR-017 and must not be assumed to follow the Method B activation sequence.
+
+An account with status `DISABLED` or `SUSPENDED` must not obtain LIMITED access.
 
 
 ### 3.4 LIMITED Access
@@ -183,6 +198,21 @@ The backend must:
 - Record relevant profile changes and audit information.
 
 The backend eligibility rules and frontend controls must be consistent.
+
+
+The backend must enforce the following eligibility conditions before permitting LIMITED profile updates:
+
+- The authenticated user must own the profile.
+- The account status must be `ACTIVE`.
+- The access level must be `LIMITED`.
+- The registration status must meet the applicable LIMITED eligibility rules.
+- For the `UNDER_REVIEW` exception, the registration status must be `UNDER_REVIEW`.
+- Only the exact four approved profile fields may be updated.
+- Attempts to modify additional fields must be rejected by the backend.
+- The same eligibility rules must apply to direct API requests and frontend interactions.
+
+An account with `DISABLED` or `SUSPENDED` status must not use the LIMITED profile update exception.
+
 
 #### Under Review and Limited
 
@@ -911,55 +941,41 @@ The order of checks must not permit a later layer to override a failed authentic
 Registration Method A and Method B must be treated as separate registration paths.
 
 
-### 11.1 Method A — Registration with a Verifiable Email
+### Method A — Registration with Email
 
-1. Applicant submits the initial registration using an email address that can be verified.
-2. System checks for an existing registration or conflicting identity.
-3. System creates or resumes the appropriate registration record.
-4. Email OTP is requested and verified.
-5. WhatsApp or phone number is optional and is not mandatory for Method A.
-6. National ID may be added and verified later through the applicable identity-verification workflow.
-7. Registration proceeds through the applicable review and approval process.
-8. Email verification alone does not constitute identity verification or registration approval.
-9. Email verification alone does not automatically activate an account or grant FULL access.
-10. The exact Method A account creation, password establishment and activation sequence remains OPEN under ODR-017.
+- Email is required as the initial registration identity.
+- Email verification is required.
+- National ID is not required at initial registration.
+- Phone or WhatsApp is optional.
+- Email verification does not constitute identity verification or registration approval.
+- Account activation sequence remains subject to ODR-017.
+- Role and access assignment must follow the applicable authorized process.
 
-Method A must not automatically inherit the Method B activation-code process.
+### Method B — Registration without Verified Email
 
-Any interim LIMITED access must satisfy Section 3.4 and the applicable account-state eligibility rules.
+- National ID is used as the initial registration identity.
+- Email is not required.
+- Phone or WhatsApp is not required.
+- Identity verification must be completed through an authorized verification process.
+- Identity verification and registration approval are separate decisions.
+- Registration approval must be completed before account creation.
+- The system issues a one-time activation code after approval.
+- The user establishes their own password through a secure activation process.
+- Admin must never see or establish the user's permanent password.
+- Successful activation starts the account as `ACTIVE + LIMITED`.
+- Role and access assignment is a separate Admin process.
+- The exact login identifier and authentication mechanism remain subject to ODR-018.
+- Activation code security requirements remain subject to ODR-019.
 
-National ID and phone/WhatsApp must not be mandatory fields for starting Method A.
+### Registration Officer Authority
 
+A Registration Officer may perform identity verification only within the scope of an officially recorded appointment.
 
+Appointment as Registration Officer does not automatically grant Country Admin permissions.
 
-### 11.2 Method B — Registration without a Verifiable Email
+Registration approval remains with an authorized Admin unless a separate, explicit approval authority has been granted and recorded.
 
-1. Applicant submits registration using the Method B identity-registration process.
-2. System checks for an existing registration or identity conflict.
-3. System creates or resumes the appropriate registration record.
-4. National ID is subject to identity verification.
-5. A phone number or WhatsApp account is optional.
-6. An email address is not required to retain a Method B account.
-7. Identity verification may be conducted face-to-face or remotely.
-8. Verification may be performed by a Country Admin or an officially appointed Registration Officer acting within the documented appointment scope.
-9. Registration approval must be performed by an Admin with the appropriate authority.
-10. Identity verification and registration approval must be recorded as separate decisions.
-11. After minimum identity verification requirements are satisfied and an authorized Admin approves registration, the system creates the account.
-12. The user receives a one-time activation code through an approved secure handover or delivery process.
-13. Where the applicant has no usable contact channel, secure in-person handover may be used.
-14. The user privately establishes their own permanent password through the activation process.
-15. Admin must not see, choose or set the user's permanent password.
-16. After successful activation, the account starts with status `ACTIVE` and access level `LIMITED`.
-17. Admin subsequently reviews and assigns the appropriate role and access level through the applicable authorization process.
-
-`ACTIVE + LIMITED` does not grant FULL or operational access.
-
-The activation code must be single-use. Its expiry, retry limits, reissue and detailed security controls remain subject to ODR-019.
-
-The final Method B login identifier and authentication process remain OPEN under ODR-018.
-
-Email and phone/WhatsApp must not be mandatory fields for starting or retaining Method B.
-
+Verification and approval decisions must remain distinguishable in the audit trail.
 
 ### 11.3 Duplicate and Identity Conflict Handling
 
@@ -1304,7 +1320,14 @@ The following matters are already established and must not be reopened merely be
 - Withdrawal and removal are distinct participation outcomes.
 - Password Reset does not reactivate a DISABLED or SUSPENDED account.
 - Registration Method A starts with email and does not require National ID or WhatsApp initially.
-- Registration Method B starts with National ID and password and does not require email or WhatsApp.
+
+- Registration Method B starts with National ID and does not require email or WhatsApp.
+- Method B account creation follows successful identity verification and registration approval.
+- Method B password establishment occurs during the approved account activation process.
+- Successful Method B activation starts the account as `ACTIVE + LIMITED`.
+- Method B login identifier and authentication details remain subject to ODR-018.
+- Method B activation code security details remain subject to ODR-019.
+
 - Identity conflicts must not be decided by earliest registration time.
 - LIMITED access is restricted to the user's own basic profile view and permitted updates.
 
@@ -1387,7 +1410,6 @@ Working rules:
 - Never allow LIMITED to update National ID, email or WhatsApp through ordinary profile editing.
 - Never allow LIMITED to manage sessions, passwords or registration actions unless a separate approved security endpoint explicitly permits that operation.
 - Never require National ID and WhatsApp to start Method A.
-- Never require email and WhatsApp to start Method B.
 - Never decide identity ownership solely by earliest registration time.
 - Never release National ID or WhatsApp claims merely because a registration draft expires.
 - Never treat registration expiry and identity release as the same action.
