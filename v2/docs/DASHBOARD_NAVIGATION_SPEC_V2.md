@@ -1,13 +1,14 @@
+# JuhudManager V2 — Dashboard & Navigation Specification
 
-# JUHUDMANAGER V2 — DASHBOARD & NAVIGATION SPECIFICATION
-
-**Document ID:** DASHBOARD-NAV-V2  
-**Version:** 2.2 — Consolidated Dashboard & Navigation Baseline  
-**Status:** DESIGN BASELINE — FOR REVIEW  
-**Scope:** Dashboard, Navigation, Progress Overview and Juhud Reports CMS  
-**Applies to:** JuhudManager V2  
-**Last Updated:** 28 November 2026  
-**Repository Path:** `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md`
+| Atribut | Maklumat |
+| :--- | :--- |
+| **Document ID** | `DASHBOARD-NAV-V2` |
+| **Version** | `v2.2` — *Consolidated Dashboard & Navigation Baseline* |
+| **Status** | 🔵 *Design Baseline — For Review* |
+| **Applies To** | JuhudManager V2 |
+| **Last Updated** | 28 November 2026 |
+| **Repository Path** | `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md` |
+| **Scope** | Dashboard, Navigation, Progress Overview and Juhud Reports CMS |
 
 ---
 
@@ -475,11 +476,19 @@ Not every ADMIN automatically receives all these capabilities.
 
 The actual modules available must depend on assigned administrative permissions, organizational scope and functional appointments.
 
+
 ### 6.2 Dashboard Overview
 
-Possible summary indicators:
+The ADMIN Dashboard may display the following summary indicators, according to the user's assigned permissions and administrative scope:
 
-- Pending Registrations.
+**Registration indicators:**
+
+- Pending.
+- Require Attention.
+- Awaiting Identity Verification.
+
+**Other operational indicators may include:**
+
 - Active Jemaah.
 - Active Takaza.
 - Completed Takaza.
@@ -494,13 +503,38 @@ Possible summary indicators:
 - Published Reports.
 - Pending administrative tasks.
 
+#### Registration Counter Behaviour
+
+The three registration indicators must:
+
+1. Display actual records retrieved from the database.
+2. Respect the viewer's authorized administrative scope.
+3. Open Registration Management when selected, with the corresponding category filter applied.
+4. Refresh when relevant registration state changes, subject to the application's supported refresh mechanism.
+5. Distinguish a genuine zero count from a data retrieval or loading error.
+6. Never display placeholder or dummy values as real statistics.
+7. Keep registration records discoverable even when they do not currently appear in a particular counter.
+
+The three categories are not mutually exclusive. A registration may qualify for more than one category. Therefore, the counters must not be presented as mutually exclusive totals or added together to represent the total number of registrations.
+
+Counter visibility and record scope must follow the viewer's authority:
+
+- SUPER_ADMIN: global scope, subject to system authorization.
+- Country ADMIN: the authorized country scope.
+- Officially appointed Registration Officer: only the appointment's documented scope and permitted functions.
+
+The precise inclusion and exclusion rules for each registration category must follow the approved definitions recorded in the Open Decisions Register. The dashboard specification must not independently invent or assume those definitions.
+
 The dashboard must use actual authorized system data.
 
 Placeholder values must not be presented as real statistics.
 
 Every summary must respect the user's administrative scope.
 
-The dashboard must not expose sensitive records through aggregate cards or notifications unless the viewer has the required permission.
+The dashboard must not expose sensitive records through aggregate indicators or notifications unless the viewer has the required permission.
+
+Applicant Registration Status Tracking is a separate applicant-facing function. It must not be confused with these administrative dashboard indicators.
+
 
 ### 6.3 Administration Modules
 
@@ -708,7 +742,7 @@ A proposal must not be displayed as an approved change.
 | Menu | Visibility |
 |---|---|
 | Dashboard | Authorized ADMIN |
-| Registration Review | If assigned permission |
+| Registration Management | If assigned permission and scope |
 | Jemaah Management | If assigned permission and scope |
 | Takaza Management | If assigned permission and scope |
 | TAFAKUT Management | If assigned permission and scope |
