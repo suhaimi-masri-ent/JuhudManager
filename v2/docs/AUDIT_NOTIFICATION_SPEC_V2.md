@@ -38,12 +38,13 @@ This document defines intended requirements. It does not confirm that every requ
 6. Audit access must follow the approved authorization scope.
 7. Audit information must not expose passwords, OTPs, activation codes or secrets.
 8. Notification delivery must not determine whether an otherwise valid database transaction succeeds.
-9. Notification failure must be observable and recoverable.
-10. Notifications must not disclose another user's private information.
-11. Frontend audit displays must use authorized backend data.
-12. Audit and notification events must remain traceable to their originating operation.
-13. Audit history and notification delivery history are separate records.
-14. A notification being sent does not prove that the recipient read or acknowledged it.
+9. A notification delivery failure must not reverse a successfully committed business operation. However, failure to persist a mandatory audit event must be handled according to the operation's audit-integrity requirements. The system must not silently treat an operation as fully successful when a mandatory audit record has been lost.
+10. Notification failure must be observable and recoverable.
+11. Notifications must not disclose another user's private information.
+12. Frontend audit displays must use authorized backend data.
+13. Audit and notification events must remain traceable to their originating operation.
+14. Audit history and notification delivery history are separate records.
+15. A notification being sent does not prove that the recipient read or acknowledged it.
 
 ## 3. Audit Event Classification
 
@@ -86,6 +87,8 @@ Examples:
 - Identity claim released through an authorized workflow.
 
 Method B verification and approval events must distinguish the verification officer from the approving Admin.
+
+Issue #11 is limited to duplicate and abandoned registrations. Audit events for Registration Management, User Management, Account Lifecycle, UAC and other registration-to-user lifecycle activities remain part of their respective separately tracked issues and specifications. Recording these events in the audit trail does not expand the scope of Issue #11.
 
 ### 3.3 Account and User Management Events
 
@@ -624,20 +627,38 @@ Implementation is acceptable only when tests demonstrate:
 29. Frontend and backend access rules are consistent.
 30. Automated and manual test evidence is retained.
 
-## 18. Related Documents and Issues
+## 18. Related Documents and Workstream Alignment
 
-This specification must be reconciled with:
+This specification must be maintained consistently with:
 
-- `MASTER_DECISION_REGISTER.md`
-- `OPEN_DECISIONS_REGISTER.md`
+### Governance and Decisions
+- `MASTER-DECISION-REGISTER.md`
+- `OPEN-DECISIONS-REGISTER.md`
+
+### Authentication, Registration and Authorization
 - `AUTH.md`
-- `UAC_MATRIX.md`
-- `ACCOUNT_LIFECYCLE_SPEC_V2.md`
-- `REGISTRATION_MANAGEMENT_SPEC_V2.md`
-- `USER_MANAGEMENT_SPEC_V2.md`
-- `ISSUE-11-REGISTRATION-LIFECYCLE.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `docs/qa/ACCEPTANCE-CRITERIA.md`
+- `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
+- `UAC-MATRIX.md`
+- `ISSUE-011-REGISTRATION-LIFECYCLE.md`
+
+### Account and User Management
+- Registration Management specification.
+- User Management specification.
+- Account Lifecycle specification.
+
+### Organization and Module Specifications
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `MODULE-REQUIREMENTS.md`
+
+### Supporting Specifications
+- `DASHBOARD-NAVIGATION-SPEC.md`
+
+### Implementation and QA
+- `PROJECT-IMPLEMENTATION-STATUS.md`
+- QA documents under `qa/`
 
 Related workstream issues:
 
@@ -645,7 +666,11 @@ Related workstream issues:
 - Issue #12 — Pending registration visibility in Registration Management.
 - Issue #13 — LIMITED profile update backend enforcement.
 
-These issues remain separate and cross-linked.
+These issues remain separate, with cross-references where their requirements overlap.
+
+This specification covers shared audit and notification requirements across the workstream. It does not replace the individual specifications or expand the scope of any related issue.
+
+Before implementation, actual repository paths and filenames must be verified. References to documents that have not yet been created or renamed must not be treated as proof that those documents already exist.
 
 ## 19. Open Technical and Policy Dependencies
 
