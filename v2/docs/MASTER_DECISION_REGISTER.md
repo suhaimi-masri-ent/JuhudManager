@@ -1,12 +1,14 @@
-
 # JuhudManager V2 — Master Decision Register
 
-**Document ID:** JMV2-MDR-001  
-**Version:** 4.2  
-**Date:** 29 November 2026  
-**Status:** Working Baseline — Consolidated for Review
+| Atribut | Maklumat |
+| :--- | :--- |
+| **Document ID** | `JMV2-MDR-001` |
+| **Version** | `v4.2` |
+| **Date** | 29 November 2026 |
+| **Status** | 🟡 *Working Baseline — Consolidated for Review* |
 
 ---
+
 
 ## 1. Purpose
 
@@ -97,54 +99,107 @@ Rules:
 - `LIMITED` must not override account disablement or suspension.
 - Access authorization must be enforced by the backend.
 
+
 ### 3.3 Registration Methods
 
 **Decision: CONFIRMED — TWO REGISTRATION METHODS**
 
-V2 must support the following registration methods.
+V2 supports two registration methods. The method is determined by whether the applicant has an email address that can be verified.
 
-#### Method A — Email-Based Registration
+#### Method A — Email-Based Self-Registration
 
-A person with an email address may self-register using email alone.
+Method A is for an applicant who has an email address that can be verified.
 
 Rules:
 
-- Email is the initial registration identity.
-- National ID and WhatsApp are optional during initial registration.
-- National ID and WhatsApp may be added later through their respective identity verification workflows.
+- The applicant may self-register using email.
 - Email ownership must be verified through OTP.
+- WhatsApp or phone number is not mandatory.
+- National ID may be collected and verified later through the applicable identity-verification workflow.
+- Successful email OTP verification does not automatically establish the applicant's full identity.
 - Successful email verification does not automatically grant FULL access.
-- Admin identity verification and approval are required before FULL access is granted where applicable.
-- An eligible account awaiting required verification or approval may receive LIMITED access.
+- Identity verification, registration approval, account activation and role/access assignment are separate decisions and processes.
+- The exact account activation sequence for Method A remains PENDING and must not be assumed to be identical to Method B.
 
-#### Method B — National ID-Based Registration
+#### Method B — Registration without a Verifiable Email
 
-A person without email and WhatsApp may self-register using:
-
-- National ID.
-- Password.
+Method B is for an applicant who does not have an email address that can be verified.
 
 Rules:
 
-- Email and WhatsApp are not mandatory for this method.
-- The submitted National ID must be recorded with its appropriate verification status.
-- Admin must verify identity and approve the account before FULL access is granted.
-- An eligible account awaiting Admin verification or approval may receive LIMITED access.
-- Submission of a National ID value alone does not establish rightful identity ownership.
+- National ID is used as the principal registration identity.
+- A phone number or WhatsApp account is optional.
+- An applicant is not required to provide an email address or phone number to retain an account.
+- The applicant's identity must be verified before registration approval.
+- A submitted National ID value alone does not establish rightful identity ownership.
+- Method B supports face-to-face and remote identity verification.
+- Verification may be conducted by a Country Admin or an officially appointed Registration Officer.
+- A Registration Officer may act only within the documented appointment scope.
+- Registration approval remains with an Admin who has the appropriate authority.
+- Identity verification and registration approval must be recorded as separate steps.
+
+**Remote Verification and Video Evidence**
+
+Remote verification may use live video or submitted video/evidence.
+
+Rules:
+
+- Video is not mandatory for every Method B applicant.
+- The verification officer assesses whether video evidence is necessary.
+- The officer must record the reason why video evidence is required.
+- The applicant must be informed of the purpose.
+- The requirement for video evidence is subject to approval by an Admin with the appropriate authority.
+- If the applicant cannot provide video evidence, the Admin may consider an alternative verification method.
+- Video evidence must not automatically approve an applicant or establish account activation.
+- Video evidence handling, access, security and retention remain subject to the applicable privacy and evidence policy.
+
+**Method B Approval and Activation Sequence**
+
+After the minimum identity verification requirements are satisfied and an authorized Admin approves the registration:
+
+1. The system creates the applicant's account.
+2. The user receives a one-time activation code.
+3. Where the applicant has no usable contact channel, the activation code may be handed over securely in person.
+4. The user uses the activation code to activate the account and privately establish their own password.
+5. Admin must not see, choose or set the user's permanent password.
+6. After successful activation, the account starts with account status `ACTIVE` and access level `LIMITED`.
+7. Admin subsequently reviews and assigns the appropriate role and access level through the applicable authorization process.
+
+`ACTIVE + LIMITED` is a restricted starting state. It does not grant FULL or operational access.
+
+The one-time activation code's expiry, retry limits, secure reissue and delivery controls remain subject to detailed specification.
+
+#### Separation of Registration Decisions
+
+The following are separate and must not be treated as one automatic action:
+
+- Identity verification.
+- Registration approval.
+- Account creation.
+- Account activation.
+- Password establishment.
+- Role assignment.
+- Access-level assignment.
+
+No single successful step automatically completes the remaining steps unless an explicitly approved workflow states otherwise.
 
 #### Common Registration Requirements
 
 Both methods must:
 
 - Detect an existing eligible incomplete registration before creating another.
-- Guide the user to resume an existing registration where appropriate.
+- Guide the applicant to resume an existing registration where appropriate.
 - Avoid silently creating duplicate accounts or identity records.
 - Display registration progress and the next required action.
 - Mask sensitive identity information.
 - Handle repeated submissions and network retries safely.
 - Preserve registration and identity history.
-- Apply rate limits to registration, resume, OTP and recovery operations.
+- Apply rate limits to registration and applicable verification operations.
 - Avoid revealing another person's registration or identity information.
+- Support an authorized process for correcting identity information and resolving conflicting claims.
+
+The applicant must not be required to provide an email address or phone number merely to retain an account under Method B.
+
 
 ### 3.4 Duplicate Identity and Identity Ownership
 
