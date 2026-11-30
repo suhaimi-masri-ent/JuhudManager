@@ -37,6 +37,29 @@ function normalizeEmail(email) {
   return normalized;
 }
 
+function normalizeCountryCode(value, fieldName) {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z]{2}$/.test(value.trim())
+  ) {
+    throw httpError(`${fieldName} must be a valid two-letter country code.`, 400);
+  }
+
+  return value.trim().toUpperCase();
+}
+
+function normalizeNationalId(value) {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.trim().length > 100
+  ) {
+    throw httpError("Invalid login credentials.", 401);
+  }
+
+  return value.trim().toUpperCase();
+}
+
 function requireLoginSecrets(env) {
   if (!env.HMAC_SECRET) {
     throw new Error("Authentication security secret is not configured.");
@@ -71,7 +94,8 @@ async function recordPasswordLoginEvent({
   db,
   userId,
   eventStatus,
-  request
+  request,
+  loginMethod = "EMAIL_PASSWORD"
 }) {
   const metadata = getRequestMetadata(request);
 
@@ -96,9 +120,7 @@ async function recordPasswordLoginEvent({
     eventStatus,
     metadata.ipAddress,
     metadata.userAgent,
-    JSON.stringify({
-      loginMethod: "EMAIL_PASSWORD"
-    }),
+    JSON.stringify({ loginMethod }),
     new Date().toISOString()
   ).run();
 }
@@ -278,7 +300,8 @@ export async function authenticatePasswordLogin({
       db,
       userId: account?.user_id || null,
       eventStatus: "FAILED",
-      request
+      request,
+      loginMethod: "EMAIL_PASSWORD"
     });
 
     throw httpError("Invalid login credentials.", 401);
@@ -288,7 +311,8 @@ export async function authenticatePasswordLogin({
     db,
     userId: account.user_id,
     eventStatus: "SUCCESS",
-    request
+    request,
+    loginMethod: "EMAIL_PASSWORD"
   });
 
   return {
@@ -302,5 +326,135 @@ export async function authenticatePasswordLogin({
       account.registration_status === "APPROVED"
         ? "FULL"
         : "LIMITED"
+  };
+}
+
+/**
+ * Method B login:
+ * registration country + National ID issuer country
+ * + National ID + password.
+ *
+ * Only manually verified, APPROVED and ACTIVE
+ * Method B accounts may authenticate.
+ */
+export async function authenticateMethodBPasswordLogin({
+  db,
+  env,
+  registrationCountryId,
+  countryCode,
+  nationalId,
+  password,
+  request
+}) {
+  const normalizedRegistrationCountry = normalizeCountryCode(
+    registrationCountryId,
+    "Registration country"
+  );
+
+  const normalizedIssuerCountry = normalizeCountryCode(
+    countryCode,
+    "National ID issuer country"
+  );
+
+  const normalizedNationalId = normalizeNationalId(nationalId);
+
+  if (
+    typeof password !== "string" ||
+    !password ||
+    encoder.encode(password).length >
+      PASSWORD_POLICY.maximumUtf8Bytes
+  ) {
+    throw httpError("Invalid login credentials.", 401);
+  }
+
+  requireLoginSecrets(env);
+
+  const nationalIdHash = await hashValue(
+    env.HMAC_SECRET,
+    `NATIONAL_ID:${normalizedIssuerCountry}:${normalizedNationalId}`
+  );
+
+  const account = await db.prepare(
+    `SELECT
+       u.user_id,
+       u.account_status,
+       r.registration_status,
+       r.registration_country_id,
+       credential.password_hash
+     FROM user_auth_identities i
+     INNER JOIN users u
+       ON u.user_id = i.user_id
+     INNER JOIN user_registration_reviews r
+       ON r.user_id = u.user_id
+     INNER JOIN user_credentials credential
+       ON credential.user_id = u.user_id
+       AND credential.credential_type = 'PASSWORD'
+       AND credential.revoked_at IS NULL
+     INNER JOIN user_registration_identity_details detail
+       ON detail.user_id = u.user_id
+       AND detail.identity_type = 'NATIONAL_ID'
+       AND detail.identity_scope = i.identity_scope
+       AND detail.identity_hash = i.identity_hash
+       AND detail.identity_status = 'VERIFIED'
+     WHERE i.identity_type = 'NATIONAL_ID'
+       AND i.identity_scope = ?1
+       AND i.country_code = ?1
+       AND i.identity_hash = ?2
+       AND i.verification_status = 'VERIFIED'
+       AND i.verification_method = 'ADMIN_MANUAL'
+       AND i.verified_by IS NOT NULL
+       AND i.verified_at IS NOT NULL
+       AND i.expires_at IS NULL
+       AND i.revoked_at IS NULL
+       AND r.registration_method = 'METHOD_B'
+       AND r.registration_country_id = ?3
+       AND r.registration_status = 'APPROVED'
+       AND u.account_status = 'ACTIVE'
+     LIMIT 1`
+  ).bind(
+    normalizedIssuerCountry,
+    nationalIdHash,
+    normalizedRegistrationCountry
+  ).first();
+
+  let authenticated = false;
+
+  if (
+    account &&
+    isAcceptablePasswordHash(account.password_hash)
+  ) {
+    authenticated = await verifyPassword(
+      password,
+      account.password_hash
+    );
+  } else {
+    await performDummyVerification(password);
+  }
+
+  if (!authenticated) {
+    await recordPasswordLoginEvent({
+      db,
+      userId: account?.user_id || null,
+      eventStatus: "FAILED",
+      request,
+      loginMethod: "METHOD_B_NATIONAL_ID_PASSWORD"
+    });
+
+    throw httpError("Invalid login credentials.", 401);
+  }
+
+  await recordPasswordLoginEvent({
+    db,
+    userId: account.user_id,
+    eventStatus: "SUCCESS",
+    request,
+    loginMethod: "METHOD_B_NATIONAL_ID_PASSWORD"
+  });
+
+  return {
+    userId: account.user_id,
+    registrationStatus: account.registration_status,
+    accountStatus: account.account_status,
+    accessLevel: "FULL"
   };
 }
