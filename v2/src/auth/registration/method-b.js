@@ -1,12 +1,6 @@
-
 import {
   hashValue
 } from "../crypto.js";
-
-import {
-  hashPassword,
-  validatePassword
-} from "../password.js";
 
 import {
   addDays,
@@ -15,18 +9,15 @@ import {
   httpError,
   isUniqueConstraintError,
   prepareDurableIdentity,
-  requireRegistrationSecrets
+  requireRegistrationSecrets,
+  IDEMPOTENCY_HOURS,
+  RESERVATION_MINUTES
 } from "./shared/shared.js";
 
 import {
   findIdempotencyRecord,
   removeExpiredIdempotencyRecord
 } from "./idempotency.js";
-
-import {
-  IDEMPOTENCY_HOURS,
-  RESERVATION_MINUTES
-} from "./shared/shared.js";
 
 function normalizeFullName(value) {
   if (
@@ -96,26 +87,19 @@ async function createRequestFingerprint(
     normalizedName,
     issuerCountry,
     nationalIdHash,
-    registrationCountryId,
-    password
+    registrationCountryId
   }
 ) {
-  const passwordFingerprint = await hashValue(
-    env.HMAC_SECRET,
-    `METHOD_B_PASSWORD:v1:${password}`
-  );
-
   const canonical = JSON.stringify([
     normalizedName,
     issuerCountry,
     nationalIdHash,
-    registrationCountryId,
-    passwordFingerprint
+    registrationCountryId
   ]);
 
   return hashValue(
     env.HMAC_SECRET,
-    `METHOD_B_REGISTRATION_START:v1:${canonical}`
+    `METHOD_B_REGISTRATION_START:v2:${canonical}`
   );
 }
 
@@ -242,7 +226,6 @@ export async function createMethodBRegistrationDraft({
   countryCode,
   nationalId,
   registrationCountryId,
-  password,
   idempotencyKey
 }) {
   if (!db || typeof db.prepare !== "function") {
@@ -250,11 +233,10 @@ export async function createMethodBRegistrationDraft({
   }
 
   requireRegistrationSecrets(env);
-
   validateIdempotencyKey(idempotencyKey);
-  validatePassword(password);
 
   const normalizedName = normalizeFullName(fullName);
+
   const issuerCountry = normalizeCountryCode(
     countryCode,
     "National ID issuing country code"
@@ -296,8 +278,7 @@ export async function createMethodBRegistrationDraft({
       normalizedName,
       issuerCountry,
       nationalIdHash,
-      registrationCountryId: activeRegistrationCountry,
-      password
+      registrationCountryId: activeRegistrationCountry
     });
 
   const keyHash = await hashValue(
@@ -334,7 +315,6 @@ export async function createMethodBRegistrationDraft({
 
   const userId = crypto.randomUUID();
   const identityId = crypto.randomUUID();
-  const credentialId = crypto.randomUUID();
 
   const durableIdentity = await prepareDurableIdentity({
     env,
@@ -344,9 +324,8 @@ export async function createMethodBRegistrationDraft({
     countryCode: issuerCountry
   });
 
-  const passwordHash = await hashPassword(password);
-
   const idempotencyId = crypto.randomUUID();
+
   const idempotencyExpiresAt = addSeconds(
     now,
     IDEMPOTENCY_HOURS * 3600
@@ -417,25 +396,6 @@ export async function createMethodBRegistrationDraft({
       durableIdentity.identityHash,
       durableIdentity.encryptedValue,
       identityExpiresAt,
-      nowIso
-    ),
-
-    db.prepare(
-      `INSERT INTO user_credentials (
-         credential_id,
-         user_id,
-         credential_type,
-         password_hash,
-         created_at,
-         updated_at,
-         changed_at,
-         revoked_at
-       )
-       VALUES (?1, ?2, 'PASSWORD', ?3, ?4, ?4, ?4, NULL)`
-    ).bind(
-      credentialId,
-      userId,
-      passwordHash,
       nowIso
     ),
 
