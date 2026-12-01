@@ -353,28 +353,130 @@ It must not:
 
 The user must receive the required notification.
 
+
 ## 11. Archive and Restore
 
 The current User Management interface contains Archive and Restore actions.
 
-Their relationship to canonical account statuses must be explicitly defined.
+Archive and Restore are record-management operations. They must remain distinct from account status transitions such as `DISABLED`, `SUSPENDED` and `REACTIVATED`.
 
-Archive must not be assumed to mean `DISABLED` or `SUSPENDED` unless the approved lifecycle specification explicitly defines that mapping.
+Archive must not automatically mean `DISABLED` or `SUSPENDED`.
 
-Restore must not be assumed to mean account reactivation.
+Restore must not automatically mean account reactivation.
 
-Before these actions are used as canonical lifecycle operations, the implementation must define:
+### 11.1 Archive Behaviour and Scope
 
-- What Archive changes.
-- Whether login is blocked.
-- Whether sessions and tokens are revoked.
-- Whether roles and appointments remain active.
-- Whether organizational participation remains active.
-- What Restore changes.
-- Which authority may perform each action.
-- Required reasons, notifications and audit events.
+Before Archive is used as a canonical operation, its exact behaviour and scope must be explicitly defined.
 
-Archive and Restore must not bypass the approved Disable, Suspend or Reactivate workflows.
+The specification and implementation must determine:
+
+1. Which record or records are affected by Archive:
+   - User account record.
+   - User profile record.
+   - Administrative listing or visibility.
+   - Related country or organizational assignments.
+   - Other related records, if applicable.
+2. Whether Archive changes account eligibility or login availability.
+3. Whether active sessions, refresh tokens and other authentication tokens must be revoked.
+4. Whether existing roles and access assignments remain valid, are suspended, or require separate handling.
+5. Whether country assignments, organizational appointments and participation records remain active.
+6. Whether the archived record remains visible to authorized Admins and in which views.
+7. Whether the archived record can be searched, reviewed or retrieved.
+8. Whether Archive requires a reason or justification.
+9. Which Admin roles and authorization scopes may perform Archive.
+10. Whether additional approval is required for specified cases.
+
+Archive must not silently terminate, suspend or delete organizational relationships.
+
+### 11.2 Restore Behaviour and Scope
+
+Before Restore is used as a canonical operation, its exact behaviour and scope must be explicitly defined.
+
+The specification and implementation must determine:
+
+1. Which archived record or records are restored.
+2. Whether Restore changes only record visibility or also changes another record state.
+3. Whether login eligibility is affected.
+4. Whether new authentication sessions may be established after Restore.
+5. Whether previously revoked sessions or tokens remain invalid.
+6. Whether roles and access assignments remain unchanged or require a separate review.
+7. Whether country assignments, appointments and organizational participation remain unchanged or require separate review.
+8. Whether Restore requires a reason or justification.
+9. Which Admin roles and authorization scopes may perform Restore.
+10. Whether additional approval is required for specified cases.
+
+Restore must not automatically:
+
+- Change `DISABLED` to `ACTIVE`.
+- Change `SUSPENDED` to `ACTIVE`.
+- Reactivate an account.
+- Restore revoked sessions or tokens.
+- Reinstate expired or terminated appointments.
+- Reinstate terminated organizational participation.
+- Restore roles or access assignments that were separately revoked.
+- Bypass registration, identity verification or credential requirements.
+
+### 11.3 Audit, History and Notifications
+
+Archive and Restore actions must be auditable if these operations are retained.
+
+The audit requirements must define:
+
+- Actor and target user.
+- Operation performed.
+- Previous and resulting record state, where applicable.
+- Reason or justification, where required.
+- Timestamp.
+- Authorization scope used.
+- Related approval or review reference, where applicable.
+
+The notification requirements must define:
+
+- Whether the affected user must be notified.
+- Which Admins or organizational authorities must be notified.
+- The appropriate notification channel and content.
+- Whether notification delivery failure affects operation completion.
+
+Historical account, identity, assignment and audit records must remain traceable.
+
+Archiving a record must not be treated as permission to physically delete its historical records.
+
+### 11.4 Lifecycle and Authorization Safeguards
+
+Archive and Restore must not bypass the approved workflows for:
+
+- Disable.
+- Suspend.
+- Reactivate.
+- Role and access assignment.
+- Organizational appointment and participation management.
+- Registration approval and identity verification.
+
+A Restore operation must not override an existing `DISABLED` or `SUSPENDED` restriction.
+
+An archived record may only regain the operational eligibility explicitly permitted by the approved Archive/Restore policy and all applicable account, authentication and authorization checks.
+
+The backend must enforce these restrictions independently of frontend visibility or button availability.
+
+### 11.5 Pending Specification and Implementation
+
+The exact Archive/Restore state mapping and operational behaviour remain unresolved.
+
+Until the required behaviour, authorization, session handling, relationship handling, audit and notification requirements are approved:
+
+- Archive and Restore must not be treated as canonical account lifecycle transitions.
+- Developers must not invent state mappings.
+- Existing UI actions must not be assumed to be safe or complete merely because they are present.
+- Any existing implementation must be reviewed for unintended effects on account eligibility, sessions, roles and organizational participation.
+
+Related specifications:
+
+- `ACCOUNT_LIFECYCLE_SPEC_V2.md` — Section 10.
+- `UAC_MATRIX.md` — authorization requirements.
+- `AUDIT_NOTIFICATION_SPEC_V2.md` — audit and notification requirements.
+- `MASTER_DECISION_REGISTER.md` — approved decisions.
+
+
 
 ## 12. Registration and User Management Relationship
 
