@@ -227,7 +227,7 @@ async function createLoginSession({
     accessToken: session.token,
     tokenType: session.tokenType,
     expiresAt: session.expiresAt,
-    inactivityDays: session.inactivityDays,
+    inactivityMinutes: session.inactivityMinutes,
     registrationStatus: authentication.registrationStatus,
     accountStatus: authentication.accountStatus,
     accessLevel: authentication.accessLevel
