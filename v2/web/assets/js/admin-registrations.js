@@ -262,6 +262,82 @@ async function loadListSection({
   }
 }
 
+
+async function loadPendingReviewList() {
+  const list = $("pendingReviewList");
+
+  list.replaceChildren();
+  addText(list, "p", "muted", "Loading registrations…");
+
+  const endpoints = [
+    {
+      endpoint: "/admin/registrations?status=PENDING_REVIEW&limit=50",
+      fallbackMethod: "METHOD_A"
+    },
+    {
+      endpoint: "/admin/method-b/registrations?status=PENDING_REVIEW&limit=50",
+      fallbackMethod: "METHOD_B"
+    }
+  ];
+
+  const results = await Promise.allSettled(
+    endpoints.map(item =>
+      apiRequest(item.endpoint, null, token())
+    )
+  );
+
+  const registrations = [];
+  const errors = [];
+
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      const rows = result.value.registrations || [];
+
+      registrations.push(
+        ...rows.map(registration => ({
+          ...registration,
+          registrationMethod:
+            registration.registrationMethod ||
+            endpoints[index].fallbackMethod
+        }))
+      );
+    } else {
+      errors.push(result.reason);
+    }
+  });
+
+  if (errors.some(isSessionError)) {
+    handleSessionError(errors.find(isSessionError));
+    return;
+  }
+
+  if (registrations.length > 0) {
+    renderRegistrationList(
+      list,
+      registrations,
+      "No registrations are currently pending Admin review."
+    );
+  } else if (errors.length === 0) {
+    renderRegistrationList(
+      list,
+      [],
+      "No registrations are currently pending Admin review."
+    );
+  } else {
+    list.replaceChildren();
+
+    addText(
+      list,
+      "p",
+      "muted",
+      "Unable to load Pending Admin Review: " +
+        errors.map(error => error.message).join("; ")
+    );
+  }
+
+  return errors;
+}
+
 async function loadRegistrations() {
   clearNotice();
 
@@ -275,13 +351,7 @@ async function loadRegistrations() {
       methods: "METHOD_A / LEGACY"
     }),
 
-    loadListSection({
-      elementId: "pendingReviewList",
-      endpoint: null,
-      emptyMessage:
-        "No registrations are currently pending Admin review.",
-      methods: null
-    }),
+    loadPendingReviewList(),
 
     loadListSection({
       elementId: "awaitingAdminVerificationList",
@@ -292,6 +362,28 @@ async function loadRegistrations() {
       methods: "METHOD_B"
     })
   ]);
+
+  const errors = results.flatMap(result => {
+    if (Array.isArray(result)) return result;
+
+    if (result && result.ok === false) {
+      return [result.error];
+    }
+
+    return [];
+  }).filter(Boolean);
+
+  if (errors.some(isSessionError)) {
+    return;
+  }
+
+  if (errors.length) {
+    notice(
+      "Some registration lists could not be loaded. Check the individual list messages.",
+      true
+    );
+  }
+}
 
   // Pending Admin Review combines Method A/LEGACY and Method B.
   const pendingList = $("pendingReviewList");
