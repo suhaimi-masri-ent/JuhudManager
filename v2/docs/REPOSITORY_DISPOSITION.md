@@ -1,12 +1,12 @@
 
 # JuhudManager V2 — Repository Documentation Disposition
 
-**Document ID:** JMV2-DOC-INV-001  
-**Version:** 1.2  
-**Date:** 28 November 2026  
-**Status:** Current Documentation Baseline  
-**Repository:** `suhaimi-masri-ent/JuhudManager`  
-**Branch Context:** `integration/v1-v2-separation-develop`
+**Document ID:** JMV2-DOC-INV-001
+**Version:** 1.3
+**Date:** 28 November 2026
+**Status:** Current Documentation Baseline
+**Repository:** `suhaimi-masri-ent/JuhudManager`
+**Branch Context:** `main`
 
 ---
 
@@ -72,8 +72,8 @@ Do not create duplicate authoritative documents or move existing historical reco
 | Authentication | `AUTH.md` |
 | Authorization | `UAC_MATRIX.md` |
 | Dashboard and navigation | `DASHBOARD_NAVIGATION_SPEC_V2.md` |
-| Ahbab profile and account | `JMV2001-Ahbab-Profile-Account-Management.md` |
-| Organization governance | `JMV2002-Organization-Structure-Governance.md` |
+| Ahbab profile and account | `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` |
+| Organization governance | `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` |
 | Syukbah | `JMV2003-Syukbah-Management.md` |
 | Takaza | `JMV2004-Takaza-Management.md` |
 | Design checkpoint | `V2_DESIGN_CHECKPOINT.md` |
@@ -97,8 +97,8 @@ The following files form the current V2 documentation baseline:
 | `AUTH.md` | Maintain authentication requirements |
 | `UAC_MATRIX.md` | Maintain authorization requirements |
 | `DASHBOARD_NAVIGATION_SPEC_V2.md` | Maintain dashboard and navigation baseline |
-| `JMV2001-Ahbab-Profile-Account-Management.md` | Maintain Ahbab profile and account specification |
-| `JMV2002-Organization-Structure-Governance.md` | Maintain organization specification |
+| `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` | Maintain Ahbab profile and account specification |
+| `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` | Maintain organization specification |
 | `JMV2003-Syukbah-Management.md` | Maintain Syukbah specification |
 | `JMV2004-Takaza-Management.md` | Maintain Takaza specification |
 | `V2_DESIGN_CHECKPOINT.md` | Maintain design and project checkpoint |
@@ -133,16 +133,15 @@ The official current register is:
 
 Historical filename:
 
-`v2/docs/IMPLEMENTATION_STATUS_AND_ROADMAP.md`
+`v2/docs/archive/IMPLEMENTATION_STATUS_AND_ROADMAP.md`
 
 Treatment:
 
 - Its functional purpose has been consolidated into `V2_IMPLEMENTATION_STATUS.md`.
 - It is not the authoritative implementation status or roadmap.
-- Preserve it if it exists as a historical document.
-- Do not independently update its implementation status.
-- Review before archival or removal.
-- Do not delete without explicit approval.
+- Its original content is preserved at `v2/docs/archive/IMPLEMENTATION_STATUS_AND_ROADMAP.md`.
+- The former path remains as a pointer to `V2_IMPLEMENTATION_STATUS.md`.
+- Do not independently update the archived document.
 
 ### 4.3 Current Implementation Source of Truth
 
@@ -411,7 +410,7 @@ All current documentation references must use this exact filename and casing.
 
 File:
 
-`v2/docs/JMV2001-Ahbab-Profile-Account-Management.md`
+`v2/docs/JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 
 Reconcile:
 
@@ -431,7 +430,7 @@ Correct any statement that implies Password Reset is already available.
 
 File:
 
-`v2/docs/JMV2002-Organization-Structure-Governance.md`
+`v2/docs/JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
 
 Reconcile:
 
@@ -688,10 +687,27 @@ The historical removal of the singular Open Decision Register is recorded in Sec
 
 ---
 
-**Document Status:** CURRENT DOCUMENTATION BASELINE  
-**Version:** 1.2  
-**Last Updated:** 28 November 2026
+**Document Status:** CURRENT DOCUMENTATION BASELINE
+**Version:** 1.2
+**Last Updated:** 1 December 2026
 
 **Repository rule:** Preserve history, maintain a single source of truth for each subject, and never confuse documented requirements with verified implementation.
+
+
+## 19. Approved Six-Document Cleanup
+
+Five superseded documents are preserved in `v2/docs/archive/`.
+Their former paths remain as pointer files to preserve navigation.
+
+| Former file | Archived copy | Current authoritative document |
+|---|---|---|
+| `IMPLEMENTATION_STATUS_AND_ROADMAP.md` | `archive/IMPLEMENTATION_STATUS_AND_ROADMAP.md` | `V2_IMPLEMENTATION_STATUS.md` |
+| `REGISTRATION_TO_USER_LIFECYCLE_SPEC_V2.md` | `archive/REGISTRATION_TO_USER_LIFECYCLE_SPEC_V2.md` | `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md` |
+| `JMV2001-Ahbab-Profile-Account-Management.md` | `archive/JMV2001-Ahbab-Profile-Account-Management.md` | `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` |
+| `JMV2002-Organization-Structure-Governance.md` | `archive/JMV2002-Organization-Structure-Governance.md` | `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` |
+| `JuhudManager_Issue11_Documentation_Alignment_Package.md` | `archive/JuhudManager_Issue11_Documentation_Alignment_Package.md` | Historical working package; not authoritative |
+
+Pointer files are not authoritative specifications.
+No other documents, source files, workflows or packages are included.
 
 **End of Document.**
