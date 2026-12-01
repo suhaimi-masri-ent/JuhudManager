@@ -330,7 +330,11 @@ export async function authenticatePasswordLogin({
       : account.registration_status,
     accountStatus: account.account_status,
     accessLevel:
-      bootstrapLoginAllowed || account.has_any_role === 1
+      bootstrapLoginAllowed ||
+      (
+        !assistedRecoveryLoginAllowed &&
+        account.has_any_role === 1
+      )
         ? "FULL"
         : "LIMITED"
   };
