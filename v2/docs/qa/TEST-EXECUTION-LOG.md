@@ -142,6 +142,13 @@ All cases remain NOT RUN until executed with recorded evidence.
 | MAA-019 | Conflicting email or identity claim | | NOT RUN | | |
 | MAA-020 | Assistance case and registration status separation | | NOT RUN | | |
 | MAA-021 | Separation from ODR-016 | | NOT RUN | | |
+| MAA-022 | New case after rejected or expired case | | NOT RUN | | |
+| MAA-023 | Case closure requires reason | | NOT RUN | | |
+| MAA-024 | Assistance token binding and purpose restriction | | NOT RUN | | |
+| MAA-025 | Replacement email identity and claim integrity | | NOT RUN | | |
+| MAA-026 | OTP resend and replacement email change | | NOT RUN | | |
+| MAA-027 | Case state transition enforcement | | NOT RUN | | |
+
 
 **Execution note:** These test cases are newly defined. No implementation or test execution evidence is implied by their inclusion in this log.
 
