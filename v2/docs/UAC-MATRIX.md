@@ -598,6 +598,8 @@ Legend:
 | Manage system configuration | — | — | — | Conditional | Administer |
 | Manage Global Baseline Syukbah | — | — | — | — | Administer |
 | Access audit logs | — | — | — | Conditional | Administer |
+| Manage Method A registration verification assistance cases | — | — | — | Conditional | Administer |
+
 
 This table describes role-level capability categories only.
 
@@ -609,6 +611,19 @@ Important restrictions:
 - LIMITED access is restricted to own basic profile view and permitted updates.
 - LIMITED does not inherit registration, password-management or session-management permissions merely because the account is awaiting review.
 - A table entry does not override account status, scope restrictions, ownership rules or special approval requirements.
+
+### Method A Registration Verification Assistance Authorization
+
+The following authorization rules apply to Bantuan Penyelesaian Pendaftaran Method A:
+
+- Only an authenticated Admin with the applicable country or organizational scope may manage an assistance case.
+- SUPER_ADMIN may manage assistance cases within the approved global administrative authority.
+- The backend must validate authorization and scope independently for every case action, including opening, assessment, identity correction, ownership verification, approval, rejection and waiting-period extension.
+- The same authorized Admin may perform the permitted case actions under the current Single Admin Approval policy.
+- Frontend visibility or hidden controls must never be treated as proof of authorization.
+- An Admin's authority to manage an assistance case does not grant authority to activate an account, set a password, assign a role, grant access or bypass identity verification.
+- All case actions and decisions must be recorded in the audit trail.
+- Access to one registration or assistance case does not grant access to unrelated registrations or cases.
 
 Appointment and resource-level checks are still mandatory.
 
