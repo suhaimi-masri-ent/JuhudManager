@@ -53,10 +53,10 @@ The following documents are the principal V2 references:
 | `v2/docs/MODULE_REQUIREMENTS.md` | Consolidated V2 functional requirements |
 | `v2/docs/V2_IMPLEMENTATION_STATUS.md` | Sole authority for V2 implementation status and development roadmap |
 | `v2/docs/AUTH.md` | Authentication and account-management requirements |
-| `v2/docs/JMV2001-Ahbab-Profile-Account-Management.md` | Ahbab profile and account management |
-| `v2/docs/JMV2002-Organization-Structure-Governance.md` | Organisation structure and governance |
-| `v2/docs/JMV2003-Syukbah-Management.md` | Syukbah management |
-| `v2/docs/JMV2004-Takaza-Management.md` | Takaza management and participation |
+| `v2/docs/JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` | Ahbab profile and account management |
+| `v2/docs/JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` | Organisation structure and governance |
+| `v2/docs/JMV2-003-SYUKBAH-MANAGEMENT.md` | Syukbah management |
+| `v2/docs/JMV2-004-TAKAZA-MANAGEMENT.md` | Takaza management and participation |
 
 The relevant V2 specification must be consulted before implementing or changing its corresponding functionality.
 
@@ -341,7 +341,7 @@ Authentication and profile management are separate responsibilities.
 The detailed requirements are maintained in:
 
 - `v2/docs/AUTH.md`
-- `v2/docs/JMV2001-Ahbab-Profile-Account-Management.md`
+- `v2/docs/JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 
 ### 6.2 Authentication and Password Recovery
 
@@ -426,7 +426,7 @@ The system must preserve:
 
 Detailed requirements are maintained in:
 
-`v2/docs/JMV2002-Organization-Structure-Governance.md`
+`v2/docs/JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
 
 ### 6.5 Syukbah Management
 
@@ -445,7 +445,7 @@ The V2 design includes:
 
 Detailed requirements are maintained in:
 
-`v2/docs/JMV2003-Syukbah-Management.md`
+`v2/docs/JMV2-003-SYUKBAH-MANAGEMENT.md`
 
 ### 6.6 Jemaah Membership and Takaza Participation
 
@@ -498,7 +498,7 @@ The approved lifecycle statuses are:
 
 Detailed requirements are maintained in:
 
-`v2/docs/JMV2004-Takaza-Management.md`
+`v2/docs/JMV2-004-TAKAZA-MANAGEMENT.md`
 
 ### 6.8 KAWAIF
 
@@ -942,12 +942,12 @@ The principal references are:
 - `V2_DESIGN_CHECKPOINT.md`
 - `V2_IMPLEMENTATION_STATUS.md`
 - `AUTH.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `UAC_MATRIX.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `UAC-MATRIX.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 The repository may contain additional supporting documents.
 

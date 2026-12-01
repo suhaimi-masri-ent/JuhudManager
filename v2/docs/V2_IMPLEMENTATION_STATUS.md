@@ -568,7 +568,7 @@ Pengesahan penuh perlu memastikan:
 
 Account status, access level, core role, appointment dan resource permission ialah dimensi yang berbeza.
 
-`UAC_MATRIX.md` ialah rujukan reka bentuk. Ia tidak membuktikan setiap permission telah dilaksanakan.
+`UAC-MATRIX.md` ialah rujukan reka bentuk. Ia tidak membuktikan setiap permission telah dilaksanakan.
 
 Frontend visibility tidak boleh menggantikan server-side authorization.
 
@@ -730,7 +730,7 @@ Prinsip penting:
 - WITHDRAWN dan REMOVED kekal sebagai status berbeza;
 - transfer dan rejoining mesti mengekalkan sejarah.
 
-Spesifikasi penuh terdapat dalam `JMV2004-Takaza-Management.md`.
+Spesifikasi penuh terdapat dalam `JMV2-004-TAKAZA-MANAGEMENT.md`.
 
 Pelaksanaan masih perlu dibuat dan diuji.
 
@@ -1640,13 +1640,13 @@ Dokumen ini mesti dikekalkan selaras dengan dokumen berikut:
 - Issue #11 — Registration Lifecycle
 
 **Authorization**
-- `UAC_MATRIX.md`
+- `UAC-MATRIX.md`
 
 **Audit and Notifications**
-- `AUDIT_NOTIFICATION_SPEC_V2.md`
+- `AUDIT-NOTIFICATION-SPEC-V2.md`
 
 **Dashboard and Modules**
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
 - `MODULE_REQUIREMENTS.md`
 - JMV2-001 — Ahbab Profile and Account Management
 - JMV2-002 — Organization Structure and Governance

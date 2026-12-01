@@ -109,8 +109,8 @@ The authoritative V2 documentation is maintained in `v2/docs/`.
 | Document | Purpose |
 |---|---|
 | `AUTH.md` | Authentication, account security, OTP and password recovery requirements |
-| `UAC_MATRIX.md` | User Access Control, roles, appointments, scope and authorization rules |
-| `DASHBOARD_NAVIGATION_SPEC_V2.md` | Dashboard categories, navigation and access-related presentation |
+| `UAC-MATRIX.md` | User Access Control, roles, appointments, scope and authorization rules |
+| `DASHBOARD-NAVIGATION-SPEC-V2.md` | Dashboard categories, navigation and access-related presentation |
 
 Supporting technical documentation:
 
@@ -120,10 +120,10 @@ Supporting technical documentation:
 
 | Document | Purpose |
 |---|---|
-| `JMV2001-Ahbab-Profile-Account-Management.md` | Ahbab profile and account management |
-| `JMV2002-Organization-Structure-Governance.md` | Organization structure and governance |
-| `JMV2003-Syukbah-Management.md` | Syukbah management |
-| `JMV2004-Takaza-Management.md` | Takaza management and operational processes |
+| `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` | Ahbab profile and account management |
+| `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` | Organization structure and governance |
+| `JMV2-003-SYUKBAH-MANAGEMENT.md` | Syukbah management |
+| `JMV2-004-TAKAZA-MANAGEMENT.md` | Takaza management and operational processes |
 
 ### 3.4 Design and Implementation Tracking
 
@@ -141,7 +141,7 @@ The documents have distinct responsibilities:
 - `MODULE_REQUIREMENTS.md` consolidates functional requirements.
 - Individual module specifications define detailed module behaviour.
 - `AUTH.md` defines authentication and account-security requirements.
-- `UAC_MATRIX.md` defines authorization requirements.
+- `UAC-MATRIX.md` defines authorization requirements.
 - `V2_IMPLEMENTATION_STATUS.md` is the primary source of truth for implementation progress and roadmap.
 - `README_AUTH_PACKAGE.md` provides supporting authentication technical notes.
 

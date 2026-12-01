@@ -1406,12 +1406,12 @@ Pending decisions must remain visibly pending until formally resolved.
 - `MASTER_DECISION_REGISTER.md`
 - `OPEN_DECISIONS_REGISTER.md`
 - `AUTH.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
-- `UAC_MATRIX.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
+- `UAC-MATRIX.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
 - `V2_IMPLEMENTATION_STATUS.md`
 - `V2_DESIGN_CHECKPOINT.md`
 
@@ -1863,12 +1863,12 @@ The following documents are related to this requirements baseline:
 - `V2_IMPLEMENTATION_STATUS.md`
 - `V2_DESIGN_CHECKPOINT.md`
 - `AUTH.md`
-- `UAC_MATRIX.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
-- `JMV2002-Organization-Structure-Governance.md`
-- `JMV2003-Syukbah-Management.md`
-- `JMV2004-Takaza-Management.md`
+- `UAC-MATRIX.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `JMV2-004-TAKAZA-MANAGEMENT.md`
 - `REPOSITORY_DISPOSITION.md`
 
 Document responsibilities:

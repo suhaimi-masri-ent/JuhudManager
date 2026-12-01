@@ -537,7 +537,7 @@ The backend/API must enforce these restrictions. Hiding frontend navigation is n
 
 `LIMITED` must not override `DISABLED` or `SUSPENDED` account status.
 
-The detailed authorization rules remain governed by `UAC_MATRIX.md`.
+The detailed authorization rules remain governed by `UAC-MATRIX.md`.
 
 ## 18. Test Scenarios
 
@@ -706,8 +706,8 @@ Documentation completion alone is not grounds to close Issue #11.
 - `MASTER_DECISION_REGISTER.md`
 - `AUTH.md`
 - `MODULE_REQUIREMENTS.md`
-- `UAC_MATRIX.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
+- `UAC-MATRIX.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 - `OPEN_DECISIONS_REGISTER.md`
 
 ## 23. Change History

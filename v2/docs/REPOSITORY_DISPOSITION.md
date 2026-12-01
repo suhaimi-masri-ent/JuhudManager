@@ -70,12 +70,12 @@ Do not create duplicate authoritative documents or move existing historical reco
 | Unresolved decisions | `OPEN_DECISIONS_REGISTER.md` |
 | Consolidated functional requirements | `MODULE_REQUIREMENTS.md` |
 | Authentication | `AUTH.md` |
-| Authorization | `UAC_MATRIX.md` |
-| Dashboard and navigation | `DASHBOARD_NAVIGATION_SPEC_V2.md` |
+| Authorization | `UAC-MATRIX.md` |
+| Dashboard and navigation | `DASHBOARD-NAVIGATION-SPEC-V2.md` |
 | Ahbab profile and account | `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` |
 | Organization governance | `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` |
-| Syukbah | `JMV2003-Syukbah-Management.md` |
-| Takaza | `JMV2004-Takaza-Management.md` |
+| Syukbah | `JMV2-003-SYUKBAH-MANAGEMENT.md` |
+| Takaza | `JMV2-004-TAKAZA-MANAGEMENT.md` |
 | Design checkpoint | `V2_DESIGN_CHECKPOINT.md` |
 | Implementation status and roadmap | `V2_IMPLEMENTATION_STATUS.md` |
 | Repository documentation organization | `REPOSITORY_DISPOSITION.md` |
@@ -95,12 +95,12 @@ The following files form the current V2 documentation baseline:
 | `MODULE_REQUIREMENTS.md` | Maintain as consolidated functional requirements |
 | `REPOSITORY_DISPOSITION.md` | Maintain repository documentation rules |
 | `AUTH.md` | Maintain authentication requirements |
-| `UAC_MATRIX.md` | Maintain authorization requirements |
-| `DASHBOARD_NAVIGATION_SPEC_V2.md` | Maintain dashboard and navigation baseline |
+| `UAC-MATRIX.md` | Maintain authorization requirements |
+| `DASHBOARD-NAVIGATION-SPEC-V2.md` | Maintain dashboard and navigation baseline |
 | `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` | Maintain Ahbab profile and account specification |
 | `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` | Maintain organization specification |
-| `JMV2003-Syukbah-Management.md` | Maintain Syukbah specification |
-| `JMV2004-Takaza-Management.md` | Maintain Takaza specification |
+| `JMV2-003-SYUKBAH-MANAGEMENT.md` | Maintain Syukbah specification |
+| `JMV2-004-TAKAZA-MANAGEMENT.md` | Maintain Takaza specification |
 | `V2_DESIGN_CHECKPOINT.md` | Maintain design and project checkpoint |
 | `V2_IMPLEMENTATION_STATUS.md` | Maintain the single implementation status and roadmap source |
 
@@ -448,7 +448,7 @@ Do not treat both Markaz Negara governance alternatives as simultaneously approv
 
 File:
 
-`v2/docs/JMV2003-Syukbah-Management.md`
+`v2/docs/JMV2-003-SYUKBAH-MANAGEMENT.md`
 
 Reconcile:
 
@@ -465,7 +465,7 @@ Reconcile:
 
 File:
 
-`v2/docs/JMV2004-Takaza-Management.md`
+`v2/docs/JMV2-004-TAKAZA-MANAGEMENT.md`
 
 Reconcile:
 
@@ -491,7 +491,7 @@ V2 must not create a separate Project Member entity.
 
 File:
 
-`v2/docs/UAC_MATRIX.md`
+`v2/docs/UAC-MATRIX.md`
 
 Ensure:
 
@@ -507,7 +507,7 @@ Ensure:
 
 File:
 
-`v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md`
+`v2/docs/DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 Ensure:
 

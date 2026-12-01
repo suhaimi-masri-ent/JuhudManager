@@ -276,8 +276,8 @@ Every protected action must be validated by the backend.
 
 Refer to:
 
-- `v2/docs/UAC_MATRIX.md`
-- `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `v2/docs/UAC-MATRIX.md`
+- `v2/docs/DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 ## 8. Business Modules
 
@@ -285,10 +285,10 @@ Detailed functional requirements are maintained in individual module specificati
 
 | Module | Specification |
 |---|---|
-| Ahbab Profile and Account Management | `JMV2001-Ahbab-Profile-Account-Management.md` |
-| Organization Structure and Governance | `JMV2002-Organization-Structure-Governance.md` |
-| Syukbah Management | `JMV2003-Syukbah-Management.md` |
-| Takaza Management | `JMV2004-Takaza-Management.md` |
+| Ahbab Profile and Account Management | `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` |
+| Organization Structure and Governance | `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` |
+| Syukbah Management | `JMV2-003-SYUKBAH-MANAGEMENT.md` |
+| Takaza Management | `JMV2-004-TAKAZA-MANAGEMENT.md` |
 
 ### 8.1 Jemaah and Takaza
 
@@ -456,12 +456,12 @@ The following documents are the primary references.
 | `MODULE_REQUIREMENTS.md` | Consolidated functional requirements |
 | `REPOSITORY_DISPOSITION.md` | Documentation organization and maintenance |
 | `AUTH.md` | Authentication and account security |
-| `UAC_MATRIX.md` | Authorization requirements |
-| `DASHBOARD_NAVIGATION_SPEC_V2.md` | Dashboard and navigation |
-| `JMV2001-Ahbab-Profile-Account-Management.md` | Ahbab profile and account requirements |
-| `JMV2002-Organization-Structure-Governance.md` | Organization governance |
-| `JMV2003-Syukbah-Management.md` | Syukbah requirements |
-| `JMV2004-Takaza-Management.md` | Takaza requirements and workflows |
+| `UAC-MATRIX.md` | Authorization requirements |
+| `DASHBOARD-NAVIGATION-SPEC-V2.md` | Dashboard and navigation |
+| `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md` | Ahbab profile and account requirements |
+| `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md` | Organization governance |
+| `JMV2-003-SYUKBAH-MANAGEMENT.md` | Syukbah requirements |
+| `JMV2-004-TAKAZA-MANAGEMENT.md` | Takaza requirements and workflows |
 | `V2_DESIGN_CHECKPOINT.md` | Design direction and checkpoints |
 | `V2_IMPLEMENTATION_STATUS.md` | Implementation status and roadmap |
 

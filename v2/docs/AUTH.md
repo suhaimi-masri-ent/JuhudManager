@@ -1148,7 +1148,7 @@ Dokumen ini mesti dibaca bersama:
 - `ISSUE-11-REGISTRATION-LIFECYCLE.md`
 
 ### Authorization and Module Specifications
-- `UAC_MATRIX.md`
+- `UAC-MATRIX.md`
 - `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 - `JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
 - `JMV2-003-SYUKBAH-MANAGEMENT.md`
@@ -1156,8 +1156,8 @@ Dokumen ini mesti dibaca bersama:
 - `MODULE_REQUIREMENTS.md`
 
 ### Supporting Specifications
-- `AUDIT_NOTIFICATION_SPEC_V2.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `AUDIT-NOTIFICATION-SPEC-V2.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 ### Implementation and QA
 - `V2_IMPLEMENTATION_STATUS.md`

@@ -39,8 +39,8 @@ This document is not an independent source of approval. The V2 documentation aut
 2. `v2/docs/OPEN_DECISIONS_REGISTER.md` — unresolved decisions and deferred matters.
 3. `v2/docs/MODULE_REQUIREMENTS.md` — consolidated functional requirements.
 4. Relevant detailed module specifications — module-specific workflows and behaviour.
-5. `v2/docs/UAC_MATRIX.md` — access-control baseline.
-6. `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md` — dashboard and navigation behaviour.
+5. `v2/docs/UAC-MATRIX.md` — access-control baseline.
+6. `v2/docs/DASHBOARD-NAVIGATION-SPEC-V2.md` — dashboard and navigation behaviour.
 7. `v2/docs/V2_IMPLEMENTATION_STATUS.md` — implementation status supported by verified code and test evidence.
 8. This document — cross-domain concepts and relationships; it does not override the sources above.
 
@@ -54,12 +54,12 @@ Relevant documents:
 - `v2/docs/MODULE_REQUIREMENTS.md`
 - `v2/docs/OPEN_DECISIONS_REGISTER.md`
 - `v2/docs/AUTH.md`
-- `v2/docs/UAC_MATRIX.md`
-- `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `v2/docs/JMV2001-Ahbab-Profile-Account-Management.md`
-- `v2/docs/JMV2002-Organization-Structure-Governance.md`
-- `v2/docs/JMV2003-Syukbah-Management.md`
-- `v2/docs/JMV2004-Takaza-Management.md`
+- `v2/docs/UAC-MATRIX.md`
+- `v2/docs/DASHBOARD-NAVIGATION-SPEC-V2.md`
+- `v2/docs/JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
+- `v2/docs/JMV2-002-ORGANIZATION-STRUCTURE-GOVERNANCE.md`
+- `v2/docs/JMV2-003-SYUKBAH-MANAGEMENT.md`
+- `v2/docs/JMV2-004-TAKAZA-MANAGEMENT.md`
 - `v2/docs/V2_IMPLEMENTATION_STATUS.md`
 
 | Document | Responsibility |

@@ -9,10 +9,10 @@
 * `MASTER_DECISION_REGISTER.md`
 * `OPEN_DECISIONS_REGISTER.md`
 * `AUTH.md`
-* `UAC_MATRIX.md`
-* `JMV2001-Ahbab-Profile-Account-Management.md`
+* `UAC-MATRIX.md`
+* `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 * `REGISTRATION_MANAGEMENT_SPEC_V2.md`
-* `DASHBOARD_NAVIGATION_SPEC_V2.md`
+* `DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 ---
 
@@ -301,7 +301,7 @@ Ahbab access follows the approved relationship and organizational rules.
 
 A user must not receive FULL access merely because an administrator assigns a role.
 
-The detailed role and permission matrix remains governed by `UAC_MATRIX.md`.
+The detailed role and permission matrix remains governed by `UAC-MATRIX.md`.
 
 ## 10. Account Status Administration
 
@@ -472,8 +472,8 @@ Until the required behaviour, authorization, session handling, relationship hand
 Related specifications:
 
 - `ACCOUNT_LIFECYCLE_SPEC_V2.md` — Section 10.
-- `UAC_MATRIX.md` — authorization requirements.
-- `AUDIT_NOTIFICATION_SPEC_V2.md` — audit and notification requirements.
+- `UAC-MATRIX.md` — authorization requirements.
+- `AUDIT-NOTIFICATION-SPEC-V2.md` — audit and notification requirements.
 - `MASTER_DECISION_REGISTER.md` — approved decisions.
 
 

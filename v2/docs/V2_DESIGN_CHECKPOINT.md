@@ -637,8 +637,8 @@ Additional rules:
 
 The detailed dashboard and navigation requirements are maintained in:
 
-- `v2/docs/DASHBOARD_NAVIGATION_SPEC_V2.md`
-- `v2/docs/UAC_MATRIX.md`
+- `v2/docs/DASHBOARD-NAVIGATION-SPEC-V2.md`
+- `v2/docs/UAC-MATRIX.md`
 
 ---
 

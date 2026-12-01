@@ -402,8 +402,8 @@ No implementation assumption may be treated as an approved business rule.
 Before Archive and Restore become canonical operations, the following documents must be reconciled:
 
 - `USER_MANAGEMENT_SPEC_V2.md` — Section 11.
-- `UAC_MATRIX.md` — authorization boundaries.
-- `AUDIT_NOTIFICATION_SPEC_V2.md` — audit and notification events.
+- `UAC-MATRIX.md` — authorization boundaries.
+- `AUDIT-NOTIFICATION-SPEC-V2.md` — audit and notification events.
 - `MASTER_DECISION_REGISTER.md` — approved policy decisions.
 
 The implementation must be reviewed against the approved policy, including existing UI actions, backend state changes, session and token handling, role assignments and organizational relationships.
@@ -615,14 +615,14 @@ The implementation is acceptable only when tests demonstrate:
 This specification must be reconciled with:
 
 - `AUTH.md`
-- `UAC_MATRIX.md`
+- `UAC-MATRIX.md`
 - `MASTER_DECISION_REGISTER.md`
 - `OPEN_DECISIONS_REGISTER.md`
 - `REGISTRATION_MANAGEMENT_SPEC_V2.md`
 - `USER_MANAGEMENT_SPEC_V2.md`
-- `JMV2001-Ahbab-Profile-Account-Management.md`
+- `JMV2-001-AHBAB-PROFILE-ACCOUNT-MANAGEMENT.md`
 - `ISSUE-11-REGISTRATION-LIFECYCLE.md`
-- `DASHBOARD_NAVIGATION_SPEC_V2.md`
+- `DASHBOARD-NAVIGATION-SPEC-V2.md`
 
 Related GitHub issues:
 
