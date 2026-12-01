@@ -290,21 +290,126 @@ Appeal approval does not itself reactivate the account unless the authorized dec
 
 No automatic reactivation is permitted.
 
+
 ## 10. Archive and Restore
 
-Archive and Restore must remain distinct from DISABLED, SUSPENDED and REACTIVATION.
+Archive and Restore are record-management operations and must remain distinct from account lifecycle transitions.
 
-The exact mapping between existing Archive/Restore UI actions and account lifecycle states has not been approved.
+They must not be treated as aliases for:
 
-Until this mapping is resolved:
+- `DISABLED`
+- `SUSPENDED`
+- `REACTIVATED`
 
-- Do not treat Archive as an alias for DISABLED.
-- Do not treat Restore as an alias for REACTIVATION.
-- Do not allow Restore to bypass suspension or disablement.
-- Preserve archive history.
-- Do not physically delete account history merely because an account is archived.
+The exact mapping between existing Archive/Restore UI actions and canonical account lifecycle states has not been approved.
 
-This area requires explicit reconciliation with User Management and the existing JMV2001 specification.
+### 10.1 Core Principles
+
+Until the Archive/Restore policy is approved:
+
+- Do not treat Archive as an alias for `DISABLED`.
+- Do not treat Archive as an alias for `SUSPENDED`.
+- Do not treat Restore as an alias for `REACTIVATED`.
+- Do not allow Restore to bypass an existing account restriction.
+- Do not physically delete account, identity, assignment or audit history merely because a record is archived.
+- Do not automatically restore roles, appointments or organizational participation.
+
+Archive and Restore must not replace or bypass the authorized Disable, Suspend or Reactivate workflows.
+
+### 10.2 Account Eligibility and Authentication
+
+The approved Archive/Restore policy must explicitly define whether Archive affects:
+
+- Account eligibility.
+- Login availability.
+- Active sessions.
+- Refresh tokens.
+- Other authentication tokens.
+- Access to protected resources.
+
+The policy must also define the effect of Restore on these elements.
+
+Until that policy is approved:
+
+1. Archive must not be assumed to block login.
+2. Archive must not be assumed to revoke sessions or tokens.
+3. Restore must not be assumed to permit login.
+4. Restore must not restore previously revoked sessions or tokens.
+5. All authentication requests must continue to enforce the user's actual account status and eligibility.
+
+An archived record with an account status of `DISABLED` or `SUSPENDED` must remain subject to the applicable restriction.
+
+Restore must not change the account status unless a separate, explicitly authorized lifecycle transition is performed.
+
+### 10.3 Roles, Access and Organizational Relationships
+
+Archive and Restore must not silently change:
+
+- Role assignments.
+- Access levels.
+- Country assignments.
+- Organizational appointments.
+- Membership records.
+- Organizational participation.
+- Historical assignment records.
+
+The approved policy must define whether these records remain active, become restricted, or require separate administrative action.
+
+Restore must not automatically reinstate any role, appointment, membership or participation that has expired, been terminated or been revoked.
+
+Any required reinstatement must follow its own authorization and approval process.
+
+### 10.4 Authority, Reasons and Audit
+
+The Archive/Restore policy must define:
+
+- Which Admin roles may perform Archive.
+- Which Admin roles may perform Restore.
+- Applicable country and organizational authorization scopes.
+- Whether additional approval is required.
+- Mandatory reasons or justifications.
+- Required audit events.
+- Required user and Admin notifications.
+- Historical record retention and retrieval requirements.
+
+Every retained Archive or Restore operation must be traceable to its actor, target, timestamp and relevant state change.
+
+Audit records must not be physically deleted merely because the associated user record is archived.
+
+### 10.5 Restore Safeguards
+
+Restore is not account reactivation.
+
+Restore must not:
+
+- Change `DISABLED` to `ACTIVE`.
+- Change `SUSPENDED` to `ACTIVE`.
+- Reverse a Disable or Suspend decision.
+- Restore revoked authentication sessions or tokens.
+- Reinstate revoked roles or access assignments.
+- Reinstate terminated organizational participation.
+- Bypass required credential or identity verification.
+- Bypass the approved Reactivation workflow.
+
+If the account remains `DISABLED` or `SUSPENDED` after Restore, the account must remain subject to that status.
+
+### 10.6 Pending Resolution and Cross-Document Alignment
+
+The exact Archive/Restore mapping remains unresolved.
+
+No implementation assumption may be treated as an approved business rule.
+
+Before Archive and Restore become canonical operations, the following documents must be reconciled:
+
+- `USER_MANAGEMENT_SPEC_V2.md` — Section 11.
+- `UAC_MATRIX.md` — authorization boundaries.
+- `AUDIT_NOTIFICATION_SPEC_V2.md` — audit and notification events.
+- `MASTER_DECISION_REGISTER.md` — approved policy decisions.
+
+The implementation must be reviewed against the approved policy, including existing UI actions, backend state changes, session and token handling, role assignments and organizational relationships.
+
+Until resolution, Archive and Restore must not bypass or weaken the established account lifecycle controls.
+
 
 ## 11. Password and Account Recovery
 
