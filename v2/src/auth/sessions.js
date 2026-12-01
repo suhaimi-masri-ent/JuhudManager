@@ -373,7 +373,7 @@ export async function createSession({
     token,
     tokenType: "Bearer",
     expiresAt,
-    inactivityDays: SESSION_INACTIVITY_DAYS,
+    inactivityMinutes: SESSION_INACTIVITY_MINUTES,
     registrationStatus: isBootstrap
       ? null
       : account.registration_status,
@@ -429,6 +429,7 @@ export async function authenticateSession({
         WHERE token_hash = ?3
              AND revoked_at IS NULL
        AND expires_at > ?1
+       AND max_expires_at > ?1
        AND EXISTS (
          SELECT 1
          FROM users u
@@ -506,7 +507,7 @@ export async function authenticateSession({
        expires_at`
   ).bind(
     now,
-    expiresAt,
+    inactivityExpiry,
     tokenHash
   ).first();
 
