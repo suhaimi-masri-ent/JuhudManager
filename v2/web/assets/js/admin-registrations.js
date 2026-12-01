@@ -385,61 +385,6 @@ async function loadRegistrations() {
   }
 }
 
-  // Pending Admin Review combines Method A/LEGACY and Method B.
-  const pendingList = $("pendingReviewList");
-  pendingList.replaceChildren();
-  addText(pendingList, "p", "muted", "Loading registrations…");
-
-  const pendingResults = await Promise.all([
-    loadListSection({
-      elementId: "pendingReviewList",
-      endpoint:
-        "/admin/registrations?status=PENDING_REVIEW&limit=50",
-      emptyMessage:
-        "No registrations are currently pending Admin review.",
-      methods: "METHOD_A / LEGACY"
-    }),
-
-    loadListSection({
-      elementId: "pendingReviewList",
-      endpoint:
-        "/admin/method-b/registrations?status=PENDING_REVIEW&limit=50",
-      emptyMessage:
-        "No registrations are currently pending Admin review.",
-      methods: "METHOD_B"
-    })
-  ]);
-
-  const pendingRegistrations = [];
-
-  for (const result of pendingResults) {
-    if (result.ok) {
-      pendingRegistrations.push(...result.registrations);
-    }
-  }
-
-  renderRegistrationList(
-    pendingList,
-    pendingRegistrations,
-    "No registrations are currently pending Admin review."
-  );
-
-  const errors = [
-    ...results.filter(result => !result.ok),
-    ...pendingResults.filter(result => !result.ok)
-  ];
-
-  if (errors.some(result => isSessionError(result.error))) {
-    return;
-  }
-
-  if (errors.length) {
-    notice(
-      "Some registration lists could not be loaded. Check the individual list messages.",
-      true
-    );
-  }
-}
 
 async function loadDetails(userId, method) {
   clearNotice();
