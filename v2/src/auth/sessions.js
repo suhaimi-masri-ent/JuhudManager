@@ -128,7 +128,7 @@ const SESSION_ELIGIBILITY_SQL = `
       )
       THEN 1
       ELSE 0
-    END AS is_super_admin
+    END AS is_super_admin,
     CASE
       WHEN EXISTS (
         SELECT 1
