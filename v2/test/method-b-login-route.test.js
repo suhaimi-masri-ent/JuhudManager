@@ -62,7 +62,7 @@ mock.module("../src/auth/login.js", {
         userId: "method-b-user",
         registrationStatus: "APPROVED",
         accountStatus: "ACTIVE",
-        accessLevel: "FULL"
+        accessLevel: "LIMITED"
       };
     }
   }
