@@ -855,7 +855,7 @@ export async function setInitialPassword({
           setupMethod: "EMAIL_VERIFICATION",
           credentialType: "PASSWORD",
           accountActivated: true,
-          accessLevel: "LIMITED
+          accessLevel: "LIMITED"
         }),
         now,
         credentialId
