@@ -764,31 +764,122 @@ Perubahan mesti mengekalkan sejarah identiti dan audit.
 
 ---
 
+
 ## 15. Session Management
 
 **Status: AGREED — CURRENT BASELINE**
+
+### 15.1 Session Policy
 
 | Setting | Policy |
 |---|---|
 | Idle timeout | 30 minutes |
 | Maximum lifetime | 12 hours |
 | Logout | Revoke current session |
-| Logout all | Revoke other active sessions |
+| Logout All Other Sessions | Revoke all other active sessions |
 | Account DISABLED | Revoke all sessions and related tokens |
 | Account SUSPENDED | Revoke all active sessions and related tokens |
 | Successful Password Reset | Revoke all sessions and related tokens |
 
+### 15.2 View Active Sessions
+
+An eligible authenticated user may view their own active sessions, subject to account status, access level and authorization.
+
+Where available, the session listing may display:
+
+- Device or device type.
+- Browser or client information.
+- Approximate location.
+- Session creation or login time.
+- Last activity time.
+- Current-session indicator.
+
 Requirements:
 
-- Session management tertakluk kepada account status dan authorization.
-- Pengguna hanya boleh mengurus sesi sendiri jika dibenarkan.
-- LIMITED tidak boleh mengakses session listing atau token management.
-- Pengguna tidak boleh melihat sesi pengguna lain.
-- Session token mesti dilindungi.
-- Password changes dan account disablement mesti membatalkan sesi yang berkaitan.
-- Revoked session tidak boleh digunakan semula.
-- Session revocation tidak mengubah account status.
-- Account reactivation memerlukan proses berasingan.
+1. Users must only be able to view their own sessions.
+2. Users must not be able to retrieve another user's session information.
+3. Session identifiers and authentication tokens must not be exposed.
+4. Approximate location must not be presented as an exact location.
+5. Unavailable device or location information must not prevent session management.
+
+### 15.3 Terminate an Individual Session
+
+An eligible user may terminate a selected active session belonging to their own account.
+
+Requirements:
+
+1. The backend must verify session ownership.
+2. The selected session must be revoked.
+3. The revoked session and associated tokens must no longer authorize protected requests.
+4. The operation must not change account status, role or access level.
+5. The current session must not be terminated through this operation.
+6. The result must be recorded in the audit log.
+
+### 15.4 Logout All Other Sessions
+
+An eligible user may terminate all other active sessions while retaining the current session.
+
+Requirements:
+
+1. All other active sessions belonging to the user must be revoked.
+2. The current session must remain active.
+3. Associated refresh tokens and authentication tokens must be invalidated.
+4. Revoked sessions must not be reusable.
+5. The operation must be recorded in the audit log.
+
+### 15.5 Access Restrictions
+
+Session listing and session management must follow account eligibility and authorization rules.
+
+- Users may only manage their own sessions.
+- `LIMITED` users must not access session listing or token management.
+- `DISABLED` accounts must not log in.
+- `SUSPENDED` accounts must not establish or retain normal application sessions.
+- Administrative access to another user's session information, if permitted, requires explicit UAC authorization and audit logging.
+
+Frontend visibility must not replace backend authorization.
+
+### 15.6 Session Revocation Events
+
+The following events must revoke sessions and related tokens according to the applicable security policy:
+
+- Logout.
+- Logout All Other Sessions.
+- Password change, where required by the credential security policy.
+- Successful Password Reset.
+- Account `DISABLED`.
+- Account `SUSPENDED`.
+- Other approved security actions requiring session invalidation.
+
+Account reactivation must not restore previously revoked sessions or tokens.
+
+### 15.7 Security and Audit
+
+Session management must satisfy these requirements:
+
+- Session tokens and refresh tokens must be protected.
+- Plaintext tokens must never be displayed or written to audit logs.
+- Revoked sessions must be rejected by backend authorization checks.
+- Session revocation must not change account status.
+- Session operations must be auditable.
+- Audit records should identify the actor, affected session reference, action, timestamp and outcome without exposing secrets.
+- Failure to revoke a session must not be reported as a successful operation.
+
+### 15.8 Access and Implementation Status
+
+The implementation must be verified against:
+
+- Session ownership enforcement.
+- Account eligibility checks.
+- Access-level restrictions.
+- Individual session termination.
+- Logout All Other Sessions.
+- Token invalidation.
+- Audit persistence.
+- Frontend and backend authorization consistency.
+
+No session-management capability may be marked `IMPLEMENTED` without supporting code and test evidence.
+
 
 ---
 
