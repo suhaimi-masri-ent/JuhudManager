@@ -129,6 +129,15 @@ const SESSION_ELIGIBILITY_SQL = `
       THEN 1
       ELSE 0
     END AS is_super_admin
+    CASE
+      WHEN EXISTS (
+        SELECT 1
+        FROM user_roles ur
+        WHERE ur.user_id = u.user_id
+      )
+      THEN 1
+      ELSE 0
+    END AS has_any_role    
   FROM users u
   LEFT JOIN user_registration_reviews r
     ON r.user_id = u.user_id
@@ -379,8 +388,7 @@ export async function createSession({
       : account.registration_status,
     accountStatus: account.account_status,
     accessLevel:
-      isBootstrap ||
-      account.registration_status === "APPROVED"
+      isBootstrap || account.has_any_role === 1
         ? "FULL"
         : "LIMITED"
   };
@@ -534,6 +542,15 @@ export async function authenticateSession({
          ELSE 0
        END AS is_super_admin,
        CASE
+         WHEN EXISTS (
+           SELECT 1
+           FROM user_roles ur
+           WHERE ur.user_id = u.user_id
+         )
+         THEN 1
+         ELSE 0
+       END AS has_any_role,       
+       CASE
          WHEN r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
           AND u.account_status = 'DISABLED'
           AND r.admin_assisted_recovery_at IS NOT NULL
@@ -587,6 +604,11 @@ export async function authenticateSession({
 
   const isLimited =
     (
+      account.registration_status === "APPROVED" &&
+      account.account_status === "ACTIVE" &&
+      account.has_any_role !== 1
+    ) ||    
+    (
       account.registration_status === "PENDING_REVIEW" &&
       account.account_status === "DISABLED"
     ) ||
@@ -600,7 +622,8 @@ export async function authenticateSession({
   const isFull =
     (
       account.registration_status === "APPROVED" &&
-      account.account_status === "ACTIVE"
+      account.account_status === "ACTIVE" &&
+      account.has_any_role === 1
     ) ||
     (
       account.bootstrap_status === "COMPLETE" &&
