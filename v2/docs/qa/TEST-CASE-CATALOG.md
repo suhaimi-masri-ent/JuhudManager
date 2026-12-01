@@ -638,6 +638,305 @@ Expected result:
 - Duplicate recovery records are not created unintentionally.
 - Existing registration remains consistent.
 
+
+# 8A. Method A Registration Verification Assistance Tests
+
+These tests cover Bantuan Penyelesaian Pendaftaran Method A.
+
+They are separate from ordinary Registration Recovery tests and ODR-016 Admin-Assisted Account Recovery.
+
+## MAA-001 — Eligible Method A Registration
+
+**Priority:** High  
+**Type:** Positive / Eligibility
+
+Preconditions:
+
+- Registration method is `METHOD_A` or `LEGACY`.
+- Registration status is `AWAITING_EMAIL_VERIFICATION`.
+- Account status is `DISABLED`.
+- No active password credential exists.
+
+Expected result:
+
+- An authorized Admin can open an assistance case.
+- The original registration is preserved.
+- The case is linked to the correct registration.
+
+## MAA-002 — Method B Registration Excluded
+
+**Priority:** High  
+**Type:** Negative / Authorization
+
+Expected result:
+
+- Method B registration cannot enter this assistance process.
+- No assistance case is created.
+- The rejection is recorded where required.
+
+## MAA-003 — Ineligible Registration Status
+
+**Priority:** High  
+**Type:** Negative / Eligibility
+
+Test registrations with:
+
+- `PENDING_REVIEW`
+- `ACTIVE`
+- `SUSPENDED`
+- Any status other than `AWAITING_EMAIL_VERIFICATION`
+
+Expected result:
+
+- Assistance is rejected.
+- No registration or account status is changed.
+
+## MAA-004 — Active Password Credential Exclusion
+
+**Priority:** High  
+**Type:** Negative / Security
+
+Precondition:
+
+- An otherwise eligible registration has an active password credential.
+
+Expected result:
+
+- Assistance cannot proceed.
+- Existing credentials are not modified.
+
+## MAA-005 — Unauthorized Admin Access
+
+**Priority:** High  
+**Type:** Negative / Authorization
+
+Expected result:
+
+- An Admin without the applicable authorization or country/organizational scope cannot open, assess or decide the case.
+- No unauthorized identity changes occur.
+
+## MAA-006 — Single Active Assistance Case
+
+**Priority:** High  
+**Type:** Boundary / Data Integrity
+
+User actions:
+
+1. Open an assistance case.
+2. Attempt to open another case for the same registration while the first case remains active.
+
+Expected result:
+
+- Only one active assistance case exists for the registration.
+- Duplicate active cases are prevented.
+- Existing case history is preserved.
+
+## MAA-007 — Correction Required Assessment
+
+**Priority:** High  
+**Type:** Positive / Identity Management
+
+Admin actions:
+
+1. Select `CORRECTION_REQUIRED`.
+2. Record the correction reason.
+3. Perform the authorized identity correction.
+
+Expected result:
+
+- The correction is recorded in the case history.
+- Previous identity history is preserved.
+- Corrected identity records remain `UNVERIFIED`.
+- Correction does not itself establish applicant ownership.
+
+## MAA-008 — No Correction Required Assessment
+
+**Priority:** High  
+**Type:** Positive / Assessment
+
+Admin actions:
+
+1. Select `NO_CORRECTION_REQUIRED`.
+2. Record the assessment reason and verification method.
+
+Expected result:
+
+- The assessment outcome is recorded.
+- Existing identity records are not unnecessarily replaced.
+- Applicant ownership verification remains a separate requirement.
+
+## MAA-009 — Ownership Verification Evidence
+
+**Priority:** High  
+**Type:** Security / Audit
+
+Admin actions:
+
+1. Perform the applicable ownership verification.
+2. Record the verification method, reason and outcome.
+
+Expected result:
+
+- Ownership verification cannot be approved without the required evidence and recorded outcome.
+- The responsible Admin and timestamp are recorded.
+- Sensitive evidence is protected from unauthorized disclosure.
+
+## MAA-010 — Single Admin Approval
+
+**Priority:** High  
+**Type:** Positive / Authorization
+
+Expected result:
+
+- The same authorized Admin may open, assess, verify ownership and approve or reject the case.
+- A second Admin is not mandatory under the current policy.
+- Every action is separately auditable.
+
+## MAA-011 — Default Waiting Period
+
+**Priority:** High  
+**Type:** Boundary / Configuration
+
+Expected result:
+
+- The default applicant-information waiting period is 14 days.
+- The configured period is applied consistently.
+- The expiry date is recorded and displayed correctly.
+
+## MAA-012 — Waiting Period Extension
+
+**Priority:** High  
+**Type:** Positive / Audit
+
+Admin actions:
+
+1. Open a case awaiting applicant information.
+2. Extend the waiting period.
+3. Submit the extension reason.
+
+Expected result:
+
+- Extension is permitted only while the case is awaiting applicant information.
+- A reason is mandatory.
+- Previous and new expiry dates, actor and timestamp are audited.
+
+## MAA-013 — Invalid Waiting Period Extension
+
+**Priority:** High  
+**Type:** Negative / State Validation
+
+Attempt to extend a case that is already approved, rejected, expired or otherwise no longer awaiting applicant information.
+
+Expected result:
+
+- Extension is rejected.
+- Existing case status and expiry history remain unchanged.
+
+## MAA-014 — Applicant Information Reminders
+
+**Priority:** Medium  
+**Type:** Notification
+
+Expected result:
+
+- Reminders are scheduled before the configured expiry.
+- Reminder delivery is recorded.
+- Reminders do not extend the waiting period automatically.
+
+## MAA-015 — Inactivity Expiry
+
+**Priority:** High  
+**Type:** Lifecycle / Data Integrity
+
+Precondition:
+
+- Applicant information is not received before the case expiry.
+
+Expected result:
+
+- The assistance case expires.
+- The original registration is not deleted.
+- Registration and account statuses are not changed automatically.
+- Expiry is auditable and idempotent.
+
+## MAA-016 — Replacement Email Verification
+
+**Priority:** High  
+**Type:** Positive / OTP Security
+
+Expected result:
+
+- Replacement-email verification is available only after the required assistance approval.
+- The proposed token purpose `METHOD_A_EMAIL_CHANGE` is bound to the intended transaction.
+- The new email remains unverified until successful OTP verification.
+- OTP expiry, attempt limits, resend cooldown and one-time use are enforced.
+
+## MAA-017 — Unverified Replacement Email Cannot Complete Verification
+
+**Priority:** High  
+**Type:** Negative / Security
+
+Expected result:
+
+- An incorrect, expired, reused or purpose-mismatched OTP is rejected.
+- The replacement email does not become `VERIFIED`.
+- No registration activation or credential change occurs.
+
+## MAA-018 — Assistance Approval Does Not Activate Account
+
+**Priority:** Critical  
+**Type:** Negative / Account Lifecycle
+
+Expected result:
+
+Assistance approval alone does not:
+
+- Verify the replacement email.
+- Verify National ID or WhatsApp.
+- Activate or reactivate the account.
+- Set or replace a password.
+- Assign a role or access level.
+- Bypass disabled or suspended account restrictions.
+
+## MAA-019 — Conflicting Email or Identity Claim
+
+**Priority:** Critical  
+**Type:** Negative / Security
+
+Precondition:
+
+- The proposed replacement email or identity is associated with a conflicting claim.
+
+Expected result:
+
+- The claim is not transferred automatically.
+- The assistance case cannot be approved while the conflict remains unresolved.
+- The conflict and investigation outcome are auditable.
+- Existing identity ownership is preserved.
+
+## MAA-020 — Assistance Case and Registration Status Separation
+
+**Priority:** High  
+**Type:** Data Integrity / Lifecycle
+
+Expected result:
+
+- Assistance case status is stored and managed separately from registration and account status.
+- Case transitions do not silently change registration or account status.
+- The subsequent Method A registration transition follows the approved lifecycle decision and implementation rules.
+
+## MAA-021 — Separation from ODR-016
+
+**Priority:** High  
+**Type:** Scope / Regression
+
+Expected result:
+
+- Method A registration assistance does not invoke or resolve ODR-016.
+- Existing-user account or credential recovery remains a separate process.
+- No password reset or account recovery capability is implicitly granted by this assistance workflow.
+
+
 ---
 
 # 9. Duplicate and Concurrent Registration Tests
