@@ -685,9 +685,9 @@ export async function setInitialPassword({
              SELECT 1
              FROM user_registration_reviews
              WHERE user_id = ?3
-               AND registration_status = 'PENDING_REVIEW'
-               AND reviewed_by IS NULL
-               AND reviewed_at IS NULL
+               AND registration_status = 'APPROVED'
+               AND reviewed_by IS NOT NULL
+               AND reviewed_at IS NOT NULL
            )
            AND EXISTS (
              SELECT 1
@@ -744,9 +744,9 @@ export async function setInitialPassword({
                SELECT 1
                FROM user_registration_reviews
                WHERE user_id = ?2
-                 AND registration_status = 'PENDING_REVIEW'
-                 AND reviewed_by IS NULL
-                 AND reviewed_at IS NULL
+                 AND registration_status = 'APPROVED'
+                 AND reviewed_by IS NOT NULL
+                 AND reviewed_at IS NOT NULL
              )
              AND EXISTS (
                SELECT 1
@@ -775,6 +775,43 @@ export async function setInitialPassword({
         setup.activationTokenId,
         now,
         passwordHash
+      ),
+
+      db.prepare(
+        `UPDATE users
+         SET account_status = 'ACTIVE',
+             updated_at = ?1
+         WHERE user_id = ?2
+           AND account_status = 'DISABLED'
+           AND EXISTS (
+             SELECT 1
+             FROM user_credentials
+             WHERE credential_id = ?3
+               AND user_id = ?2
+               AND credential_type = 'PASSWORD'
+               AND revoked_at IS NULL
+           )
+           AND EXISTS (
+             SELECT 1
+             FROM user_registration_reviews
+             WHERE user_id = ?2
+               AND registration_status = 'APPROVED'
+               AND reviewed_by IS NOT NULL
+               AND reviewed_at IS NOT NULL
+           )
+           AND EXISTS (
+             SELECT 1
+             FROM user_auth_identities
+             WHERE user_id = ?2
+               AND identity_type = 'EMAIL'
+               AND verification_status = 'VERIFIED'
+               AND verified_at IS NOT NULL
+               AND expires_at IS NULL
+           )`
+      ).bind(
+        now,
+        setup.userId,
+        credentialId
       ),
 
       db.prepare(
@@ -807,7 +844,9 @@ export async function setInitialPassword({
            SELECT 1
            FROM user_registration_reviews
            WHERE user_id = ?2
-             AND registration_status = 'PENDING_REVIEW'
+             AND registration_status = 'APPROVED'
+           AND reviewed_by IS NOT NULL
+           AND reviewed_at IS NOT NULL
          )`
       ).bind(
         eventId,
@@ -815,7 +854,8 @@ export async function setInitialPassword({
         JSON.stringify({
           setupMethod: "EMAIL_VERIFICATION",
           credentialType: "PASSWORD",
-          accountActivated: false
+          accountActivated: true,
+          accessLevel: "LIMITED
         }),
         now,
         credentialId
@@ -824,11 +864,13 @@ export async function setInitialPassword({
 
     const tokenChanges = results?.[0]?.meta?.changes ?? 0;
     const credentialChanges = results?.[1]?.meta?.changes ?? 0;
-    const eventChanges = results?.[2]?.meta?.changes ?? 0;
+    const activationChanges = results?.[2]?.meta?.changes ?? 0;
+    const eventChanges = results?.[3]?.meta?.changes ?? 0;
 
     if (
       tokenChanges !== 1 ||
       credentialChanges !== 1 ||
+      activationChanges !== 1 ||
       eventChanges !== 1
     ) {
       throw httpError(
@@ -856,8 +898,9 @@ export async function setInitialPassword({
     userId: setup.userId,
     credentialId,
     credentialType: "PASSWORD",
-    accountStatus: "DISABLED",
-    registrationStatus: "PENDING_REVIEW",
+    accountStatus: "ACTIVE",
+    registrationStatus: "APPROVED",
+    accessLevel: "LIMITED",
     nextStep: "LOGIN_LIMITED_ACCESS"
   };
 }
