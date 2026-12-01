@@ -962,6 +962,101 @@ Any future process must include:
 - Protection against unauthorized credential replacement.
 - Secure credential establishment by the account owner.
 
+
+### 13.2A Method A Registration Verification Assistance
+
+Bantuan Penyelesaian Pendaftaran Method A is a separate administrative process for applicants who cannot complete email verification during their original Method A registration.
+
+It is not the same as Admin-Assisted Account Recovery under ODR-016.
+
+#### Eligibility
+
+The process is limited to registrations satisfying all of the following:
+
+- `registration_method` is `METHOD_A` or `LEGACY`.
+- `registration_status` is `AWAITING_EMAIL_VERIFICATION`.
+- `account_status` is `DISABLED`.
+- The original registration record remains available.
+- No active password credential exists.
+- The Admin has the required authorization and scope.
+
+Method B, `PENDING_REVIEW`, `ACTIVE` and `SUSPENDED` accounts are outside this process.
+
+#### Assistance Workflow
+
+1. The applicant contacts an authorized Admin through an approved channel when normal email verification cannot be completed.
+2. The Admin checks eligibility and opens an assistance case linked to the original registration.
+3. The Admin selects one assessment path:
+   - `CORRECTION_REQUIRED`
+   - `NO_CORRECTION_REQUIRED`
+4. Any identity correction must be recorded through an authorized function. Corrected identity data remains `UNVERIFIED`.
+5. Applicant ownership verification must be performed and recorded separately from identity correction.
+6. The Admin records the verification method, reason and assessment outcome.
+7. The Admin may approve, reject or request additional information.
+
+For the current phase, Single Admin Approval is permitted: the same authorized Admin may open, assess and decide the case. All actions must be audited.
+
+#### Waiting for Applicant Information
+
+The default waiting period is 14 days and must be configurable.
+
+An Admin may extend the period while the case is awaiting information, provided a reason is recorded.
+
+Reminders should be sent before expiry. If the applicant does not respond by the deadline, the assistance case becomes `EXPIRED`.
+
+Expiry must not delete the original registration.
+
+#### Email Replacement
+
+After approval, the applicant may proceed to the controlled replacement-email process.
+
+The proposed token purpose is `METHOD_A_EMAIL_CHANGE`. The existing token implementation must be reviewed before reuse or extension is approved.
+
+The token must be linked to the applicant and assistance case, single-use, time-limited and restricted to email replacement and verification.
+
+The applicant must verify the new email through OTP. The new email becomes `VERIFIED` only after successful OTP verification.
+
+Assistance approval alone does not verify an email, activate an account, set a password, assign a role or grant access.
+
+After successful email verification, the registration continues through the applicable Method A lifecycle. The exact registration status transition must be confirmed against the existing implementation and approved lifecycle rules.
+
+#### Case Lifecycle
+
+Assistance case status is separate from `registration_status` and `account_status`.
+
+Proposed case statuses:
+
+- `OPEN`
+- `UNDER_ASSESSMENT`
+- `AWAITING_INFORMATION`
+- `APPROVED`
+- `REJECTED`
+- `EXPIRED`
+- `COMPLETED`
+- `CLOSED`
+
+The assessment path is stored separately as `CORRECTION_REQUIRED` or `NO_CORRECTION_REQUIRED`.
+
+A case becomes `COMPLETED` only after the replacement email has been successfully verified.
+
+Only one active assistance case may exist for a registration. Reopening or creating another case after rejection or expiry requires Admin review of the previous case history.
+
+#### Conflict and Security Controls
+
+- Conflicting email, National ID or WhatsApp records must not be transferred automatically between accounts.
+- Unresolved identity conflicts prevent approval.
+- All Admin actions and case status transitions must be audited.
+- OTPs and tokens must never be exposed in audit logs or notifications.
+- Backend authorization and eligibility checks are mandatory.
+- This process must not bypass account status, identity verification or role/access controls.
+
+The detailed requirements are maintained in:
+
+`METHOD-A-REGISTRATION-VERIFICATION-ASSISTANCE-SPEC.md`
+
+ODR-016 remains a separate unresolved decision covering recovery of existing user accounts without access to a verified email.
+
+
 ### 13.3 Recovery and Reactivation Separation
 
 Credential recovery restores the ability to establish or replace credentials.
