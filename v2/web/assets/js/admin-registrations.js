@@ -7,6 +7,7 @@ const ACCESS_TOKEN_KEY = "jm_access_token";
 const USER_KEY = "jm_user";
 
 let selectedUserId = null;
+let selectedRegistrationMethod = null;
 let currentRegistration = null;
 let recoveryTokenVisible = false;
 
@@ -67,6 +68,26 @@ function setButton(button, disabled, text) {
   button.textContent = text;
 }
 
+function isMethodB(method) {
+  return method === "METHOD_B";
+}
+
+function isSessionError(error) {
+  return (
+    error.message === "Invalid or expired session." ||
+    error.message === "A valid Bearer token is required."
+  );
+}
+
+function handleSessionError(error) {
+  if (!isSessionError(error)) return false;
+
+  clearSession();
+  redirectToLogin();
+
+  return true;
+}
+
 function clearTokenDisplay() {
   recoveryTokenVisible = false;
 
@@ -81,6 +102,13 @@ function resetForms() {
   $("recoveryForm").reset();
   $("assistedApprovalForm").reset();
   clearTokenDisplay();
+}
+
+function setRecoveryVisibility(method) {
+  const methodB = isMethodB(method);
+
+  $("recoveryForm").classList.toggle("hidden", methodB);
+  $("assistedRecoveryPanel").classList.toggle("hidden", methodB);
 }
 
 function showAssistedRecoveryStatus(registration) {
@@ -110,87 +138,222 @@ function showAssistedRecoveryStatus(registration) {
   $("tokenIssueSection").classList.add("hidden");
 }
 
-async function loadRegistrations() {
-  clearNotice();
-
-  const list = $("registrationList");
+function renderRegistrationList(list, registrations, emptyMessage) {
   list.replaceChildren();
 
-  addText(list, "p", "muted", "Loading registrations…");
+  if (!registrations.length) {
+    addText(list, "p", "muted", emptyMessage);
+    return;
+  }
 
-  try {
-    const result = await apiRequest(
-      "/admin/registrations?status=AWAITING_EMAIL_VERIFICATION&limit=50",
-      null,
-      token()
+  for (const registration of registrations) {
+    const item = document.createElement("article");
+    item.className = "registration-item";
+
+    const details = document.createElement("div");
+    details.className = "registration-item-details";
+
+    addText(
+      details,
+      "strong",
+      "",
+      registration.fullName || "Unnamed registration"
     );
 
-    list.replaceChildren();
+    addText(
+      details,
+      "span",
+      "",
+      registration.email || "Email not available"
+    );
 
-    if (!result.registrations?.length) {
-      addText(
-        list,
-        "p",
-        "muted",
-        "No registrations are currently awaiting email verification."
-      );
+    const method = registration.registrationMethod || "UNKNOWN";
 
-      return;
-    }
+    addText(
+      details,
+      "small",
+      "",
+      `Method: ${method}`
+    );
 
-    for (const registration of result.registrations) {
-      const item = document.createElement("article");
-      item.className = "registration-item";
-
-      const details = document.createElement("div");
-      details.className = "registration-item-details";
-
-      addText(details, "strong", "", registration.fullName);
-
-      addText(
-        details,
-        "span",
-        "",
-        registration.email || "Email not verified"
-      );
-
+    if (registration.countryName) {
       addText(
         details,
         "small",
         "",
-        `Created ${formatDate(registration.createdAt)}`
+        `Country: ${registration.countryName}`
       );
-
-      const selectButton = document.createElement("button");
-      selectButton.type = "button";
-      selectButton.className = "admin-secondary-button";
-      selectButton.textContent = "Open";
-
-      selectButton.addEventListener("click", () => {
-        loadDetails(registration.userId);
-      });
-
-      item.append(details, selectButton);
-      list.appendChild(item);
     }
-  } catch (error) {
-    list.replaceChildren();
-    notice(error.message, true);
 
-    if (
-      error.message === "Invalid or expired session." ||
-      error.message === "A valid Bearer token is required."
-    ) {
-      clearSession();
-      redirectToLogin();
-    }
+    addText(
+      details,
+      "small",
+      "",
+      `Created ${formatDate(registration.createdAt)}`
+    );
+
+    const selectButton = document.createElement("button");
+    selectButton.type = "button";
+    selectButton.className = "admin-secondary-button";
+    selectButton.textContent = "Open";
+
+    selectButton.addEventListener("click", () => {
+      loadDetails(registration.userId, method);
+    });
+
+    item.append(details, selectButton);
+    list.appendChild(item);
   }
 }
 
-async function loadDetails(userId) {
+async function loadListSection({
+  elementId,
+  endpoint,
+  emptyMessage,
+  methods
+}) {
+  const list = $(elementId);
+
+  list.replaceChildren();
+  addText(list, "p", "muted", "Loading registrations…");
+
+  try {
+    const result = await apiRequest(
+      endpoint,
+      null,
+      token()
+    );
+
+    const registrations = (result.registrations || []).map(
+      registration => ({
+        ...registration,
+        registrationMethod:
+          registration.registrationMethod ||
+          methods
+      })
+    );
+
+    renderRegistrationList(
+      list,
+      registrations,
+      emptyMessage
+    );
+
+    return {
+      ok: true,
+      registrations
+    };
+  } catch (error) {
+    list.replaceChildren();
+
+    addText(
+      list,
+      "p",
+      "muted",
+      `Unable to load this list: ${error.message}`
+    );
+
+    handleSessionError(error);
+
+    return {
+      ok: false,
+      error
+    };
+  }
+}
+
+async function loadRegistrations() {
+  clearNotice();
+
+  const results = await Promise.all([
+    loadListSection({
+      elementId: "registrationList",
+      endpoint:
+        "/admin/registrations?status=AWAITING_EMAIL_VERIFICATION&limit=50",
+      emptyMessage:
+        "No registrations are currently awaiting email verification.",
+      methods: "METHOD_A / LEGACY"
+    }),
+
+    loadListSection({
+      elementId: "pendingReviewList",
+      endpoint: null,
+      emptyMessage:
+        "No registrations are currently pending Admin review.",
+      methods: null
+    }),
+
+    loadListSection({
+      elementId: "awaitingAdminVerificationList",
+      endpoint:
+        "/admin/method-b/registrations?status=AWAITING_ADMIN_VERIFICATION&limit=50",
+      emptyMessage:
+        "No registrations are currently awaiting Admin verification.",
+      methods: "METHOD_B"
+    })
+  ]);
+
+  // Pending Admin Review combines Method A/LEGACY and Method B.
+  const pendingList = $("pendingReviewList");
+  pendingList.replaceChildren();
+  addText(pendingList, "p", "muted", "Loading registrations…");
+
+  const pendingResults = await Promise.all([
+    loadListSection({
+      elementId: "pendingReviewList",
+      endpoint:
+        "/admin/registrations?status=PENDING_REVIEW&limit=50",
+      emptyMessage:
+        "No registrations are currently pending Admin review.",
+      methods: "METHOD_A / LEGACY"
+    }),
+
+    loadListSection({
+      elementId: "pendingReviewList",
+      endpoint:
+        "/admin/method-b/registrations?status=PENDING_REVIEW&limit=50",
+      emptyMessage:
+        "No registrations are currently pending Admin review.",
+      methods: "METHOD_B"
+    })
+  ]);
+
+  const pendingRegistrations = [];
+
+  for (const result of pendingResults) {
+    if (result.ok) {
+      pendingRegistrations.push(...result.registrations);
+    }
+  }
+
+  renderRegistrationList(
+    pendingList,
+    pendingRegistrations,
+    "No registrations are currently pending Admin review."
+  );
+
+  const errors = [
+    ...results.filter(result => !result.ok),
+    ...pendingResults.filter(result => !result.ok)
+  ];
+
+  if (errors.some(result => isSessionError(result.error))) {
+    return;
+  }
+
+  if (errors.length) {
+    notice(
+      "Some registration lists could not be loaded. Check the individual list messages.",
+      true
+    );
+  }
+}
+
+async function loadDetails(userId, method) {
   clearNotice();
 
   selectedUserId = userId;
+  selectedRegistrationMethod = method;
   currentRegistration = null;
 
   $("detailPanel").classList.remove("hidden");
@@ -203,22 +366,38 @@ async function loadDetails(userId) {
     "Loading identity records…"
   );
 
-  $("assistedRecoveryStatus").textContent =
-    "Loading recovery status…";
-
-  $("assistedApprovalForm").classList.remove("hidden");
-  $("tokenIssueSection").classList.add("hidden");
-
   resetForms();
 
+  setRecoveryVisibility(method);
+
+  if (isMethodB(method)) {
+    $("assistedRecoveryStatus").textContent =
+      "Recovery controls are not available for Method B.";
+  } else {
+    $("assistedRecoveryStatus").textContent =
+      "Loading recovery status…";
+
+    $("assistedApprovalForm").classList.remove("hidden");
+    $("tokenIssueSection").classList.add("hidden");
+  }
+
   try {
+    const endpoint = isMethodB(method)
+      ? `/admin/method-b/registrations/${encodeURIComponent(userId)}`
+      : `/admin/registrations/${encodeURIComponent(userId)}`;
+
     const result = await apiRequest(
-      `/admin/registrations/${encodeURIComponent(userId)}`,
+      endpoint,
       null,
       token()
     );
 
-    if (selectedUserId !== userId) return;
+    if (
+      selectedUserId !== userId ||
+      selectedRegistrationMethod !== method
+    ) {
+      return;
+    }
 
     const registration = result.registration;
     currentRegistration = registration;
@@ -250,31 +429,39 @@ async function loadDetails(userId) {
         const row = document.createElement("div");
         row.className = "identity-row";
 
+        const countryCode = isMethodB(method)
+          ? identity.issuerCountryCode
+          : identity.countryCode;
+
         const label = identity.type === "NATIONAL_ID"
-          ? `National ID${identity.countryCode ? ` (${identity.countryCode})` : ""}`
+          ? `National ID${countryCode ? ` (${countryCode})` : ""}`
           : identity.type;
 
         addText(row, "strong", "", label);
 
-        addText(
-          row,
-          "span",
-          "",
-          identity.maskedValue || "Hidden for security"
-        );
+        // Never display raw identity values.
+        const maskedValue = isMethodB(method)
+          ? "Hidden for security"
+          : identity.maskedValue || "Hidden for security";
+
+        addText(row, "span", "", maskedValue);
 
         addText(
           row,
           "span",
           "status-pill",
-          identity.status
+          identity.status || "UNKNOWN"
         );
 
         identityList.appendChild(row);
       }
     }
 
-    showAssistedRecoveryStatus(registration);
+    if (isMethodB(method)) {
+      setRecoveryVisibility(method);
+    } else {
+      showAssistedRecoveryStatus(registration);
+    }
 
     $("detailPanel").scrollIntoView({
       behavior: "smooth",
@@ -282,13 +469,17 @@ async function loadDetails(userId) {
     });
   } catch (error) {
     notice(error.message, true);
+    handleSessionError(error);
   }
 }
 
 async function submitIdentityRecovery(event) {
   event.preventDefault();
 
-  if (!selectedUserId) return;
+  if (!selectedUserId || isMethodB(selectedRegistrationMethod)) {
+    notice("Identity recovery is only available for Method A / LEGACY.", true);
+    return;
+  }
 
   const button = $("submitRecoveryButton");
   const nationalId = $("nationalId").value.trim();
@@ -319,7 +510,7 @@ async function submitIdentityRecovery(event) {
       token()
     );
 
-    await loadDetails(userId);
+    await loadDetails(userId, selectedRegistrationMethod);
     await loadRegistrations();
 
     notice(
@@ -328,6 +519,7 @@ async function submitIdentityRecovery(event) {
     );
   } catch (error) {
     notice(error.message, true);
+    handleSessionError(error);
   } finally {
     setButton(button, false, "Save identity correction");
   }
@@ -336,7 +528,10 @@ async function submitIdentityRecovery(event) {
 async function submitAssistedApproval(event) {
   event.preventDefault();
 
-  if (!selectedUserId) return;
+  if (!selectedUserId || isMethodB(selectedRegistrationMethod)) {
+    notice("Admin-assisted recovery is only available for Method A / LEGACY.", true);
+    return;
+  }
 
   const button = $("approveAssistedRecoveryButton");
 
@@ -380,7 +575,7 @@ async function submitAssistedApproval(event) {
       token()
     );
 
-    await loadDetails(userId);
+    await loadDetails(userId, selectedRegistrationMethod);
     await loadRegistrations();
 
     notice(
@@ -389,6 +584,7 @@ async function submitAssistedApproval(event) {
     );
   } catch (error) {
     notice(error.message, true);
+    handleSessionError(error);
   } finally {
     setButton(button, false, "Approve assisted recovery");
   }
@@ -407,7 +603,10 @@ function buildPasswordSetupUrl(recoveryToken) {
 }
 
 async function issueRecoveryToken() {
-  if (!selectedUserId) return;
+  if (!selectedUserId || isMethodB(selectedRegistrationMethod)) {
+    notice("Recovery tokens are only available for Method A / LEGACY.", true);
+    return;
+  }
 
   if (!currentRegistration?.adminAssistedRecoveryAt) {
     notice("Approve assisted recovery before issuing a token.", true);
@@ -467,10 +666,9 @@ async function issueRecoveryToken() {
     notice(
       "Token issued. Hand it directly to the independently verified account owner."
     );
-
-    // Do not persist the token in browser storage or logs.
   } catch (error) {
     notice(error.message, true);
+    handleSessionError(error);
   } finally {
     setButton(
       button,
@@ -556,9 +754,11 @@ $("copyRecoveryUrlButton").addEventListener("click", () => {
 
 $("cancelSelectionButton").addEventListener("click", () => {
   selectedUserId = null;
+  selectedRegistrationMethod = null;
   currentRegistration = null;
 
   resetForms();
+  setRecoveryVisibility(null);
 
   $("detailPanel").classList.add("hidden");
 });
