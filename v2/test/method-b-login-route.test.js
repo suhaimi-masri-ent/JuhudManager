@@ -47,7 +47,7 @@ mock.module("../src/auth/login.js", {
         userId: "email-user",
         registrationStatus: "APPROVED",
         accountStatus: "ACTIVE",
-        accessLevel: "FULL"
+        accessLevel: "LIMITED"
       };
     },
 
@@ -178,7 +178,7 @@ test("Method B login delegates identity fields and creates a session", async () 
 
   assert.equal(body.ok, true);
   assert.equal(body.userId, "method-b-user");
-  assert.equal(body.accessLevel, "FULL");
+  assert.equal(body.accessLevel, "LIMITED");
   assert.equal(body.accessToken, "test-access-token");
 
   assert.equal(calls.methodBLogin.length, 1);
