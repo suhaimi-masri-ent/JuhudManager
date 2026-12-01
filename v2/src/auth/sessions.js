@@ -1,7 +1,7 @@
-
 import { hashValue } from "./crypto.js";
 
-const SESSION_INACTIVITY_DAYS = 30;
+const SESSION_INACTIVITY_MINUTES = 30;
+const SESSION_MAX_HOURS = 12;
 const SESSION_TOKEN_BYTES = 32;
 
 const ALLOWED_DEVICE_TYPES = [
@@ -33,12 +33,16 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function addSessionDays(date) {
-  const result = new Date(date);
-  result.setUTCDate(
-    result.getUTCDate() + SESSION_INACTIVITY_DAYS
-  );
-  return result.toISOString();
+function addMinutes(date, minutes) {
+  return new Date(
+    new Date(date).getTime() + minutes * 60 * 1000
+  ).toISOString();
+}
+
+function addHours(date, hours) {
+  return new Date(
+    new Date(date).getTime() + hours * 60 * 60 * 1000
+  ).toISOString();
 }
 
 function encodeBase64Url(bytes) {
@@ -247,7 +251,15 @@ export async function createSession({
   );
 
   const now = nowIso();
-  const expiresAt = addSessionDays(now);
+  const expiresAt = addMinutes(
+    now,
+    SESSION_INACTIVITY_MINUTES
+  );
+  const maxExpiresAt = addHours(
+    now,
+    SESSION_MAX_HOURS
+  );
+  
   const metadata = getRequestMetadata(request);
 
   const normalizedDeviceName = normalizeOptionalText(
@@ -267,14 +279,15 @@ export async function createSession({
          user_agent,
          created_at,
          last_activity_at,
-         expires_at
+         expires_at,
+         max_expires_at
        )
        SELECT
-         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9
+         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10
        WHERE EXISTS (
          ${SESSION_ELIGIBILITY_SQL.replace(
            "u.user_id = ?1",
-           "u.user_id = ?10"
+           "u.user_id = ?11"
          )}
        )`
     ).bind(
@@ -287,6 +300,7 @@ export async function createSession({
       metadata.userAgent,
       now,
       expiresAt,
+      maxExpiresAt,
       normalizedUserId
     ),
 
@@ -399,15 +413,21 @@ export async function authenticateSession({
   );
 
   const now = nowIso();
-  const expiresAt = addSessionDays(now);
-
+  const inactivityExpiry = addMinutes(
+    now,
+    SESSION_INACTIVITY_MINUTES
+  );
+  
   const result = await db.prepare(
     `UPDATE user_sessions
-     SET
-       last_activity_at = ?1,
-       expires_at = ?2
-     WHERE token_hash = ?3
-       AND revoked_at IS NULL
+      SET
+        last_activity_at = ?1,
+        expires_at = CASE
+          WHEN max_expires_at < ?2 THEN max_expires_at
+          ELSE ?2
+        END
+        WHERE token_hash = ?3
+             AND revoked_at IS NULL
        AND expires_at > ?1
        AND EXISTS (
          SELECT 1
