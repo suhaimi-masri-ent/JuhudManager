@@ -388,7 +388,11 @@ export async function createSession({
       : account.registration_status,
     accountStatus: account.account_status,
     accessLevel:
-      isBootstrap || account.has_any_role === 1
+      isBootstrap ||
+      (
+        !isAssistedRecovery &&
+        account.has_any_role === 1
+      )
         ? "FULL"
         : "LIMITED"
   };
