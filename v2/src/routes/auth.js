@@ -249,8 +249,7 @@ function validMethodBRegistration(body) {
     typeof body.registrationCountryId === "string" &&
     /^[A-Za-z]{2}$/.test(
       body.registrationCountryId.trim()
-    ) &&
-    typeof body.password === "string"
+    )
   );
 }
 
@@ -264,9 +263,7 @@ function validRecoveryEmail(body) {
 }
 
 export async function handleAuthRequest(request, env, url) {
-  // =======================================================
   // METHOD B REGISTRATION START
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/method-b/start" &&
@@ -299,7 +296,7 @@ export async function handleAuthRequest(request, env, url) {
 
     if (!validMethodBRegistration(body)) {
       return json({
-        error: "Valid fullName, countryCode, nationalId, registrationCountryId and password are required."
+        error: "Valid fullName, countryCode, nationalId and registrationCountryId are required."
       }, 400);
     }
 
@@ -326,7 +323,6 @@ export async function handleAuthRequest(request, env, url) {
         countryCode: body.countryCode,
         nationalId: body.nationalId,
         registrationCountryId: body.registrationCountryId,
-        password: body.password,
         idempotencyKey
       });
 
@@ -342,9 +338,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // METHOD A REGISTRATION START
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/start" &&
@@ -404,9 +398,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // REGISTRATION RESUME
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/resume" &&
@@ -452,9 +444,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // REGISTRATION RECOVERY - REQUEST OTP
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/recovery/request" &&
@@ -504,9 +494,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // REGISTRATION RECOVERY - VERIFY OTP
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/recovery/verify" &&
@@ -561,9 +549,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // REGISTRATION RECOVERY - CONTINUE
-  // =======================================================
 
   if (
     url.pathname === "/auth/register/recovery/continue" &&
@@ -618,9 +604,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // NORMAL REGISTRATION OTP REQUEST
-  // =======================================================
 
   if (
     url.pathname === "/auth/otp/request" &&
@@ -665,9 +649,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // NORMAL REGISTRATION OTP VERIFICATION
-  // =======================================================
 
   if (
     url.pathname === "/auth/otp/verify" &&
@@ -717,9 +699,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // PASSWORD SETUP TOKEN REQUEST
-  // =======================================================
 
   if (
     url.pathname === "/auth/activation/request" &&
@@ -773,9 +753,7 @@ export async function handleAuthRequest(request, env, url) {
     }
   }
 
-  // =======================================================
   // INITIAL PASSWORD SETUP
-  // =======================================================
 
   if (
     url.pathname === "/auth/password/setup" &&
