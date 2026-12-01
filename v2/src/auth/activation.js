@@ -55,9 +55,9 @@ const ELIGIBILITY_SQL = `
     WHERE u.user_id = ?1
       AND u.account_status = 'DISABLED'
       AND u.email IS NOT NULL
-      AND r.registration_status = 'PENDING_REVIEW'
-      AND r.reviewed_by IS NULL
-      AND r.reviewed_at IS NULL
+      AND r.registration_status = 'APPROVED'
+      AND r.reviewed_by IS NOT NULL
+      AND r.reviewed_at IS NOT NULL
   )
   AND EXISTS (
     SELECT 1
@@ -111,9 +111,9 @@ export async function issueActivationToken({
      WHERE u.user_id = ?1
        AND u.account_status = 'DISABLED'
        AND u.email IS NOT NULL
-       AND r.registration_status = 'PENDING_REVIEW'
-       AND r.reviewed_by IS NULL
-       AND r.reviewed_at IS NULL
+       AND r.registration_status = 'APPROVED'
+       AND r.reviewed_by IS NOT NULL
+       AND r.reviewed_at IS NOT NULL
        AND EXISTS (
          SELECT 1
          FROM user_auth_identities i
@@ -163,8 +163,6 @@ export async function issueActivationToken({
   const eligibility = ELIGIBILITY_SQL;
 
   const results = await db.batch([
-    // Invalidate an earlier unused setup token only
-    // when this new request is eligible and rate-limited.
     db.prepare(
       `UPDATE user_activation_tokens
        SET invalidated_at = ?2
@@ -185,7 +183,6 @@ export async function issueActivationToken({
       SETUP_RATE_MAX_REQUESTS
     ),
 
-    // Issue a new one-time password setup token.
     db.prepare(
       `INSERT INTO user_activation_tokens (
          activation_token_id,
