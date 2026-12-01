@@ -215,6 +215,7 @@ async function listRegistrations({ db, url }) {
        u.full_name,
        u.email,
        u.account_status,
+       r.registration_method,
        r.registration_status,
        r.created_at,
        r.updated_at
@@ -222,6 +223,7 @@ async function listRegistrations({ db, url }) {
      INNER JOIN users u
        ON u.user_id = r.user_id
      WHERE r.registration_status = ?1
+       AND r.registration_method IN ('METHOD_A', 'LEGACY')
      ORDER BY r.created_at ASC, u.user_id ASC
      LIMIT ?2`
   ).bind(
@@ -234,6 +236,7 @@ async function listRegistrations({ db, url }) {
     fullName: row.full_name,
     email: row.email,
     accountStatus: row.account_status,
+    registrationMethod: row.registration_method,
     registrationStatus: row.registration_status,
     createdAt: row.created_at,
     updatedAt: row.updated_at
