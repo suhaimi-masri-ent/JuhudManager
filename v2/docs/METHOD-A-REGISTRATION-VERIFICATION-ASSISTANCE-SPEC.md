@@ -405,6 +405,553 @@ No code, database or test status is considered completed solely because this spe
 
 ---
 
+
+## 21. Technical Architecture and Implementation Design
+
+### 21.1 Architecture Principles
+
+The Method A Registration Verification Assistance process must use dedicated case management and verification records.
+
+It must remain separate from:
+
+- Normal Method A registration OTP verification.
+- Method B registration.
+- Admin-Assisted Account Recovery.
+- Password Reset.
+- Normal authenticated-user email change.
+- Account activation and role assignment.
+
+Existing cryptographic utilities may be reused where appropriate. Existing business workflows must not be reused if their side effects conflict with this specification.
+
+The proposed architecture consists of four dedicated tables:
+
+1. `method_a_registration_assistance_cases`
+2. `method_a_registration_assistance_events`
+3. `method_a_assistance_tokens`
+4. `method_a_assistance_email_otps`
+
+The existing `users`, `user_registration_reviews`, `user_auth_identities`, `user_credentials` and `audit_logs` tables remain authoritative for their respective data.
+
+No implementation or migration is authorized by this design section alone.
+
+### 21.2 Case Record
+
+`method_a_registration_assistance_cases` represents one assistance request linked to one original registration.
+
+The proposed logical fields are:
+
+- `case_id`
+- `user_id`
+- `case_status`
+- `assessment_path`
+- `opened_by`
+- `opened_at`
+- `assigned_admin_id`
+- `decision_by`
+- `decision_at`
+- `decision_reason`
+- `information_requested`
+- `information_requested_at`
+- `information_due_at`
+- `completed_at`
+- `closed_by`
+- `closed_at`
+- `closed_reason`
+- `created_at`
+- `updated_at`
+
+The final SQL types, constraints and indexes must be determined during migration design.
+
+The case must reference the original user registration. It must not create a replacement user or a second registration record.
+
+Only one active case may exist for a registration.
+
+The active-case uniqueness rule must cover:
+
+- OPEN
+- UNDER_ASSESSMENT
+- AWAITING_INFORMATION
+- APPROVED
+
+The following statuses are terminal:
+
+- REJECTED
+- EXPIRED
+- COMPLETED
+- CLOSED
+
+A new case may be opened after REJECTED or EXPIRED, subject to Admin review of the previous case history.
+
+A new case must retain a traceable relationship to previous cases. The relationship may be represented through an explicit previous-case reference or an equivalent case-history relationship.
+
+A terminal case must never be reopened by changing its status directly.
+
+### 21.3 Case Event History
+
+`method_a_registration_assistance_events` stores the domain-specific history of each case.
+
+Proposed logical fields:
+
+- `event_id`
+- `case_id`
+- `actor_user_id`
+- `event_type`
+- `previous_status`
+- `new_status`
+- `event_reason`
+- `event_metadata`
+- `created_at`
+
+Events must cover at least:
+
+- CASE_OPENED
+- ASSESSMENT_STARTED
+- ASSESSMENT_PATH_SELECTED
+- IDENTITY_CORRECTION_RECORDED
+- OWNERSHIP_VERIFIED
+- INFORMATION_REQUESTED
+- INFORMATION_SUBMITTED
+- INFORMATION_DEADLINE_EXTENDED
+- CASE_APPROVED
+- CASE_REJECTED
+- CASE_EXPIRED
+- CASE_CLOSED
+- TOKEN_ISSUED
+- TOKEN_INVALIDATED
+- REPLACEMENT_EMAIL_SUBMITTED
+- EMAIL_OTP_ISSUED
+- EMAIL_OTP_FAILED
+- EMAIL_VERIFIED
+- CASE_COMPLETED
+
+Event history is append-only through normal application operations.
+
+An event must not contain:
+
+- Raw National ID.
+- Raw WhatsApp number.
+- Plaintext OTP.
+- Plaintext assistance token.
+- Plaintext replacement email address.
+- Password or credential material.
+
+The case event history supplements the global audit log. Security-sensitive Admin actions and significant state changes must also be recorded in `audit_logs`.
+
+The two records serve different purposes:
+
+- Case events provide the complete assistance timeline.
+- Global audit logs provide the application's security and accountability trail.
+
+Both must be written consistently with the relevant operation.
+
+### 21.4 Case Status Transition Rules
+
+The backend must enforce the following transition rules.
+
+| Current status | Permitted next status |
+|---|---|
+| OPEN | UNDER_ASSESSMENT, AWAITING_INFORMATION, REJECTED, CLOSED |
+| UNDER_ASSESSMENT | AWAITING_INFORMATION, APPROVED, REJECTED, CLOSED |
+| AWAITING_INFORMATION | UNDER_ASSESSMENT, EXPIRED, CLOSED |
+| APPROVED | COMPLETED, CLOSED |
+| REJECTED | None |
+| EXPIRED | None |
+| COMPLETED | None |
+| CLOSED | None |
+
+Additional rules:
+
+1. APPROVED requires a completed assessment, ownership verification, an assessment path and a recorded decision reason.
+2. REJECTED requires a mandatory reason.
+3. CLOSED requires an Admin identity and a mandatory closure reason.
+4. EXPIRED is an automatic transition after the information deadline, where no valid extension or applicant response has been recorded.
+5. COMPLETED is permitted only after successful replacement-email OTP verification.
+6. An expired or rejected case cannot issue or consume an assistance token.
+7. Closing an approved case invalidates all outstanding tokens and OTP requests associated with that case.
+8. Case status changes must be atomic with their event and audit records.
+
+### 21.5 Assessment Path Enforcement
+
+The backend must explicitly record one of:
+
+- CORRECTION_REQUIRED
+- NO_CORRECTION_REQUIRED
+
+For CORRECTION_REQUIRED:
+
+- The required identity correction must be recorded.
+- The previous identity record must remain available as history.
+- A replacement identity record must remain UNVERIFIED.
+- The correction operation must not imply ownership verification.
+
+For NO_CORRECTION_REQUIRED:
+
+- The Admin must record why existing identity information is acceptable.
+- The system must not silently treat the existing identity as VERIFIED.
+
+Both paths require independent applicant ownership verification.
+
+The existing identity correction implementation may provide reusable validation and cryptographic utilities, but its current workflow must be reviewed before reuse. The new case must explicitly record which assessment path was selected and whether its requirements were completed.
+
+### 21.6 Waiting Period and Expiry
+
+The default applicant-information waiting period is 14 days.
+
+The waiting period begins when the case enters AWAITING_INFORMATION.
+
+The system must store the actual deadline in `information_due_at`.
+
+The configured default must not retroactively change an existing case deadline.
+
+An Admin may extend the deadline only while the case is AWAITING_INFORMATION.
+
+Every extension requires:
+
+- Admin identity.
+- Mandatory extension reason.
+- Previous deadline.
+- New deadline.
+- Extension timestamp.
+
+The extension and its event record must be atomic.
+
+Reminders should be sent before the deadline using configurable notification timing.
+
+When the deadline passes without a valid response, the case becomes EXPIRED.
+
+Case expiry must not delete or automatically cancel the original user registration.
+
+The following are separate concepts and must not be conflated:
+
+- Expiry of the original email identity reservation.
+- Expiry of the original registration email claim.
+- Expiry of the overall registration draft.
+- Expiry of the assistance case.
+- Expiry of an assistance token.
+- Expiry of an email OTP.
+
+An expired original email reservation alone must not automatically disqualify the applicant.
+
+Eligibility must consider registration history, identity history, ownership verification, account state and conflicting claims.
+
+The effect of an expired registration draft on assistance eligibility remains subject to explicit policy and ODR reconciliation. The existing draft-expiry helper must not be invoked blindly if it would automatically disqualify an otherwise eligible assistance applicant.
+
+### 21.7 Assistance Token
+
+`method_a_assistance_tokens` stores dedicated, case-bound assistance tokens.
+
+Proposed logical fields:
+
+- `token_id`
+- `case_id`
+- `user_id`
+- `token_hash`
+- `hash_key_version`
+- `expires_at`
+- `created_by`
+- `consumed_at`
+- `invalidated_at`
+- `created_at`
+
+Requirements:
+
+1. The raw token must be generated using a cryptographically secure random generator.
+2. Only the token hash may be stored.
+3. Hashing must use domain separation specific to Method A registration assistance.
+4. The token must be bound to both the case and the original user.
+5. The token must be single-use.
+6. The token must have a configurable or explicitly approved lifetime.
+7. Token issuance must have rate limits.
+8. Only one active token may exist per case.
+9. A new token issuance must invalidate the previous active token.
+10. A rejected, expired, completed or closed case must not accept a token.
+11. Token consumption must be atomic with the authorized operation.
+12. Raw tokens must never appear in logs, audit records or notifications.
+
+The token purpose is:
+
+`METHOD_A_EMAIL_CHANGE`
+
+The token authorizes only the replacement-email process.
+
+It must never authorize:
+
+- Login.
+- Password creation or reset.
+- Account activation.
+- Role assignment.
+- Access assignment.
+- Account reactivation.
+
+The existing `admin_assisted_recovery_tokens` table must not be reused because its current purpose is password setup and recovery.
+
+### 21.8 Replacement Email Identity
+
+A replacement email must be represented by a new `user_auth_identities` record.
+
+The original email identity must remain in the identity history.
+
+The replacement process must not overwrite the original identity row.
+
+The replacement identity must:
+
+- Belong to the original `user_id`.
+- Use identity type EMAIL.
+- Use identity scope GLOBAL.
+- Store the normalized email hash.
+- Store the encrypted email value.
+- Use the existing supported HMAC and encryption key-version conventions.
+- Remain PENDING until successful OTP verification.
+- Become VERIFIED only after successful OTP verification.
+
+The existing unique active identity index must prevent a replacement email from being reserved by another active identity.
+
+The system must check for conflicts against:
+
+- Existing VERIFIED email identities.
+- Existing PENDING email identities.
+- Existing user email values.
+- Active registration email claims.
+- Other incomplete registrations.
+- Previously used identities subject to the applicable reuse policy.
+
+The system must not automatically transfer an email address between accounts.
+
+The existing `registration_draft_email_claims` table is bound to the original registration identity and must not be reassigned to a different identity.
+
+The replacement-email process must not modify or convert the original email claim merely to bypass its expiry or uniqueness rules.
+
+Whether a separate replacement-email claim record is necessary must be determined during migration design. The existing active identity reservation may be sufficient if its lifecycle, expiry and retry behaviour are correctly enforced.
+
+### 21.9 Dedicated Email OTP
+
+`method_a_assistance_email_otps` stores OTP requests for replacement-email verification.
+
+Proposed logical fields:
+
+- `otp_id`
+- `case_id`
+- `user_id`
+- `identity_id`
+- `otp_hash`
+- `otp_hash_key_version`
+- `expires_at`
+- `attempt_count`
+- `max_attempts`
+- `last_sent_at`
+- `consumed_at`
+- `invalidated_at`
+- `created_at`
+
+The OTP record must reference the replacement email identity and the assistance case.
+
+The replacement email destination must be resolved from the associated encrypted identity record. The OTP table must not unnecessarily duplicate plaintext or encrypted PII.
+
+Requirements:
+
+1. OTP must be six digits.
+2. OTP lifetime must follow the approved OTP policy.
+3. Maximum attempts must be enforced.
+4. Resend cooldown must be enforced.
+5. Rate limits must apply per case, user and destination as appropriate.
+6. Only one active OTP may exist per case.
+7. A replacement-email change must invalidate any previous active OTP for that case.
+8. OTP must be stored as a hash only.
+9. OTP hashing must use a dedicated purpose string, `METHOD_A_EMAIL_CHANGE`.
+10. OTP verification must use constant-time comparison.
+11. Invalid, expired, consumed or invalidated OTPs must be rejected.
+12. Successful verification must consume the OTP atomically with the identity update and case completion.
+
+The existing `hashOtp`, `constantTimeEqual`, `generateOtp`, `encryptValue` and email normalization utilities may be reused after confirming their current interfaces and security properties.
+
+The generic `auth_otp_requests` table must not be extended casually for this purpose. Its current purpose constraint and registration completion guards are specific to the existing authentication workflows.
+
+The existing `user_email_change_otp_requests` table may be used as a design reference for OTP metadata and constraints, but its request relationship must not be reused as the Method A case relationship.
+
+### 21.10 Replacement Email Verification Operation
+
+The dedicated verification operation must perform the following logical sequence:
+
+1. Validate the assistance token.
+2. Confirm that the token is unused, unexpired and linked to the correct case and user.
+3. Confirm that the case remains APPROVED.
+4. Confirm that the case has not been closed or invalidated.
+5. Validate and normalize the replacement email.
+6. Check email uniqueness and conflict rules.
+7. Create or reserve the replacement email identity as PENDING.
+8. Issue a dedicated replacement-email OTP.
+9. Verify the submitted OTP.
+10. Mark the replacement email identity VERIFIED.
+11. Consume the OTP and assistance token according to the approved token-consumption design.
+12. Mark the assistance case COMPLETED.
+13. Record case events and global audit records.
+
+The operation must be atomic wherever multiple database writes form one logical state change.
+
+If a required guarded update changes zero rows, the operation must fail without leaving partial identity, token, OTP or case updates.
+
+The existing `verifyRegistrationOtp()` function must not be called for this operation.
+
+That function performs additional registration lifecycle actions, including:
+
+- Updating `users.email`.
+- Changing registration status to PENDING_REVIEW.
+- Converting the original registration email claim.
+- Consuming a REGISTER OTP.
+
+Those side effects are not authorized by this assistance process.
+
+### 21.11 ODR-017 Implementation Blocker
+
+The current database implementation contains a registration OTP completion guard and a registration status transition guard.
+
+The existing Method A flow expects:
+
+`AWAITING_EMAIL_VERIFICATION` → `PENDING_REVIEW`
+
+after normal registration email verification.
+
+The approved Method A assistance policy requires replacement-email verification to complete without automatically changing registration or account status.
+
+This creates a lifecycle conflict that must be resolved before implementation.
+
+The dedicated assistance OTP flow must not bypass database guards through an unreviewed direct update.
+
+The following items must remain unresolved until ODR-017 is decided:
+
+- Whether successful replacement-email verification leaves registration status unchanged.
+- How the registration workflow subsequently recognizes the verified replacement email.
+- Whether a distinct registration transition or review event is required.
+- How existing registration OTP guards should distinguish normal registration verification from assistance verification.
+- Whether existing registration email claim semantics require a controlled extension.
+
+ODR-017 remains OPEN.
+
+No migration, trigger modification or implementation may be treated as approved until this conflict is resolved and all affected lifecycle documents are reconciled.
+
+### 21.12 Admin Authorization and Scope
+
+Every Admin case operation must be authorized by the backend.
+
+The backend must verify:
+
+- The authenticated session is valid.
+- The actor has an eligible Admin role.
+- The actor has authority over the registration's country or organizational scope.
+- The requested operation is permitted for the case's current status.
+- The actor is not operating outside the assigned scope.
+
+The Single Admin Approval policy remains in force.
+
+The same authorized Admin may open, assess, verify ownership and decide the case.
+
+The interface must not be treated as an authorization boundary.
+
+Existing registration routes and Admin session guards must be reviewed before reuse. The existing handler's authorization behaviour must be reconciled with the current UAC matrix.
+
+No assistance endpoint may rely solely on a hidden UI control or a client-supplied role or country identifier.
+
+### 21.13 Applicant API and Admin API Design
+
+The following are logical API operations, not final route commitments.
+
+Admin operations:
+
+- List assistance cases.
+- Retrieve case details and history.
+- Open a case for an eligible registration.
+- Start or continue assessment.
+- Record the assessment path.
+- Record identity correction completion.
+- Record ownership verification.
+- Request additional information.
+- Extend the information deadline with a reason.
+- Approve a case.
+- Reject a case with a reason.
+- Close a case with a reason.
+- Issue or reissue an assistance token.
+
+Applicant operations:
+
+- Validate an assistance token.
+- Submit a replacement email.
+- Request or resend a replacement-email OTP.
+- Verify the replacement-email OTP.
+
+All operations must validate the case, token, identity and current lifecycle state on the server.
+
+Case identifiers or user identifiers supplied by clients must never be accepted as proof of authorization.
+
+### 21.14 Notifications
+
+Notifications should be generated from committed case events.
+
+At minimum, consider:
+
+- Case opened.
+- Information requested.
+- Deadline reminder.
+- Deadline extended.
+- Case approved.
+- Case rejected.
+- Case closed.
+- Replacement-email verification requested.
+- Replacement email successfully verified.
+- Case expired.
+
+Notification delivery failure must not silently reverse a committed case decision.
+
+Notifications must never include raw OTPs, tokens, passwords or unnecessary identity information.
+
+### 21.15 Technical Findings and Reuse Decisions
+
+The following findings are confirmed from the current repository review:
+
+1. `user_auth_identities` stores email identity history, hash, encrypted value, verification status and expiry.
+2. Active PENDING and VERIFIED identities are protected by a unique index.
+3. `registration_draft_email_claims` is linked to the original identity through `identity_id` and has its own claim lifecycle.
+4. `auth_otp_requests` restricts OTP purposes to REGISTER, LOGIN, VERIFY_IDENTITY and RESET_PASSWORD.
+5. Normal registration OTP verification performs registration status and email-claim transitions.
+6. `admin_assisted_recovery_tokens` is designed for password setup and recovery, not email replacement.
+7. `user_email_change_otp_requests` demonstrates a separate OTP workflow with request binding, destination hash, OTP hash, key versions, expiry and attempt limits.
+8. Existing cryptographic utilities provide reusable OTP generation, hashing, constant-time comparison, HMAC hashing and encryption functions.
+9. Existing registration identity correction retains the old identity as REVOKED history and inserts a replacement as UNVERIFIED.
+10. Existing registration expiry logic can expire the original registration draft and its associated email claim. It must not be reused blindly for assistance eligibility.
+11. Existing database guards enforce normal Method A registration transitions and must be reconciled with ODR-017 before implementation.
+
+These findings do not establish that the new assistance workflow has been implemented or tested.
+
+### 21.16 Implementation Readiness Checklist
+
+Before migration design:
+
+- [ ] Resolve ODR-017.
+- [ ] Confirm registration-draft expiry eligibility policy for assistance.
+- [ ] Confirm replacement-email claim and identity lifecycle.
+- [ ] Confirm case-to-registration relationship and historical case linkage.
+- [ ] Confirm Admin country and organizational scope enforcement.
+- [ ] Confirm token lifetime and rate limits.
+- [ ] Confirm OTP lifetime, resend cooldown and rate limits.
+- [ ] Confirm notification timing and delivery behaviour.
+- [ ] Confirm atomicity requirements and database guards.
+- [ ] Reconcile AUTH, UAC, registration lifecycle and account lifecycle documents.
+
+Before implementation:
+
+- [ ] Approve the final schema and migration design.
+- [ ] Approve the API contracts.
+- [ ] Approve the case state machine.
+- [ ] Define security and audit acceptance criteria.
+- [ ] Add migration and rollback/recovery considerations.
+- [ ] Add unit, integration and end-to-end tests.
+- [ ] Keep all new tests marked NOT RUN until executed.
+
+No implementation, migration or QA completion is implied by this technical design.
+
+---
+
+
+
 Document status: DRAFT — DESIGN CONSOLIDATION
 
 This specification must be reconciled with existing policy documents and implementation before being finalized.
