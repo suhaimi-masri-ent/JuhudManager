@@ -112,6 +112,40 @@ Important:
 | REC-008 | Recovery with unknown email | | NOT RUN | | |
 | REC-009 | Repeated recovery requests | | NOT RUN | | |
 
+
+## 6A. Method A Registration Verification Assistance Execution
+
+Execution status for Bantuan Penyelesaian Pendaftaran Method A.
+
+All cases remain NOT RUN until executed with recorded evidence.
+
+| Test Case ID | Test Description | Environment | Status | Evidence | Notes |
+|---|---|---|---|---|---|
+| MAA-001 | Eligible Method A registration | | NOT RUN | | |
+| MAA-002 | Method B registration excluded | | NOT RUN | | |
+| MAA-003 | Ineligible registration status | | NOT RUN | | |
+| MAA-004 | Active password credential exclusion | | NOT RUN | | |
+| MAA-005 | Unauthorized Admin access | | NOT RUN | | |
+| MAA-006 | Single active assistance case | | NOT RUN | | |
+| MAA-007 | Correction required assessment | | NOT RUN | | |
+| MAA-008 | No correction required assessment | | NOT RUN | | |
+| MAA-009 | Ownership verification evidence | | NOT RUN | | |
+| MAA-010 | Single Admin approval | | NOT RUN | | |
+| MAA-011 | Default waiting period | | NOT RUN | | |
+| MAA-012 | Waiting period extension | | NOT RUN | | |
+| MAA-013 | Invalid waiting period extension | | NOT RUN | | |
+| MAA-014 | Applicant information reminders | | NOT RUN | | |
+| MAA-015 | Inactivity expiry | | NOT RUN | | |
+| MAA-016 | Replacement email verification | | NOT RUN | | |
+| MAA-017 | Unverified replacement email cannot complete verification | | NOT RUN | | |
+| MAA-018 | Assistance approval does not activate account | | NOT RUN | | |
+| MAA-019 | Conflicting email or identity claim | | NOT RUN | | |
+| MAA-020 | Assistance case and registration status separation | | NOT RUN | | |
+| MAA-021 | Separation from ODR-016 | | NOT RUN | | |
+
+**Execution note:** These test cases are newly defined. No implementation or test execution evidence is implied by their inclusion in this log.
+
+
 ## 7. Duplicate and Concurrency Execution
 
 | Test Case ID | Test Description | Environment | Status | Evidence | Notes |
