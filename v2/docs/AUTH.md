@@ -192,6 +192,77 @@ Keperluan:
 
 Method A tidak boleh mewajibkan pengguna mempunyai nombor telefon atau WhatsApp.
 
+
+### 4.1A Bantuan Penyelesaian Pendaftaran Method A
+
+**Status: POLICY CONFIRMED — TECHNICAL IMPLEMENTATION REQUIRES REVIEW**
+
+Bantuan Penyelesaian Pendaftaran Method A ialah proses pentadbiran khusus untuk pemohon Method A atau LEGACY yang tidak dapat menyelesaikan pengesahan email asal.
+
+Proses ini bukan Password Reset dan bukan Admin-Assisted Account Recovery di bawah ODR-016.
+
+#### Kelayakan
+
+Proses ini hanya terpakai apabila:
+
+- Registration method ialah `METHOD_A` atau `LEGACY`.
+- Registration status ialah `AWAITING_EMAIL_VERIFICATION`.
+- Account status ialah `DISABLED`.
+- Tiada active password credential.
+- Admin mempunyai authorization dan skop yang berkenaan.
+
+Method B, `PENDING_REVIEW`, `ACTIVE` dan `SUSPENDED` tidak termasuk dalam proses ini.
+
+#### Penilaian dan Pengesahan
+
+Admin mesti memilih satu laluan penilaian:
+
+- `CORRECTION_REQUIRED`
+- `NO_CORRECTION_REQUIRED`
+
+Pembetulan identiti dan pengesahan pemilikan oleh pemohon ialah dua tindakan berasingan.
+
+Identiti yang dibetulkan kekal `UNVERIFIED` sehingga melalui proses pengesahan identiti yang berkenaan.
+
+Kaedah, alasan dan keputusan pengesahan mesti direkodkan.
+
+#### Kelulusan dan Tempoh Menunggu
+
+Single Admin Approval dibenarkan bagi fasa semasa.
+
+Tempoh menunggu maklumat pemohon ialah 14 hari secara lalai dan mesti boleh dikonfigurasi.
+
+Admin yang diberi kuasa boleh melanjutkan tempoh tersebut dengan alasan yang direkodkan ketika kes masih menunggu maklumat.
+
+Peringatan hendaklah dihantar sebelum tamat tempoh. Kes yang tidak menerima maklumat sehingga tamat tempoh boleh menjadi `EXPIRED` tanpa memadam pendaftaran asal.
+
+#### Pengesahan Email Gantian
+
+Selepas kelulusan bantuan, pemohon boleh meneruskan proses pengesahan email gantian.
+
+Email baharu hanya menjadi `VERIFIED` selepas OTP yang sah berjaya disahkan.
+
+Tujuan token yang dicadangkan ialah `METHOD_A_EMAIL_CHANGE`, tertakluk kepada semakan dan reka bentuk teknikal.
+
+Kelulusan bantuan sahaja tidak boleh:
+
+- Mengesahkan email baharu.
+- Mengesahkan National ID atau WhatsApp.
+- Mengaktifkan atau mengaktifkan semula akaun.
+- Menetapkan atau menggantikan password.
+- Memberikan role atau access level.
+
+#### Pengasingan Status dan Proses
+
+Status kes bantuan mesti diurus secara berasingan daripada registration status dan account status.
+
+Semua perubahan, tindakan Admin, keputusan dan pengesahan mesti direkodkan dalam audit.
+
+ODR-016 kekal berasingan dan OPEN.
+
+Urutan pengaktifan akaun Method A selepas pengesahan email masih tertakluk kepada ODR-017. Proses bantuan ini tidak menyelesaikan ODR-017.
+
+
 ### 4.2 Method B — Password and Account Activation
 
 1. Pengguna tidak perlu menetapkan password kekal semasa menghantar permohonan awal.
