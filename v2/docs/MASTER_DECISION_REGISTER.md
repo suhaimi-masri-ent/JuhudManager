@@ -458,6 +458,102 @@ Email change eligibility may include `ACTIVE`, `LIMITED` and `DISABLED` accounts
 
 Email change is not ordinary LIMITED profile editing.
 
+
+### 3.10A Method A Registration Verification Assistance
+
+**Decision: CONFIRMED — SEPARATE ADMINISTRATIVE REGISTRATION ASSISTANCE PROCESS**
+
+JuhudManager V2 shall provide a controlled administrative assistance process for eligible Method A / LEGACY applicants who cannot complete their original email verification.
+
+This process is named **Bantuan Penyelesaian Pendaftaran Method A**.
+
+It is separate from Admin-Assisted Account Recovery under ODR-016.
+
+#### Eligibility
+
+The current approved scope is limited to:
+
+- Registration method `METHOD_A` or `LEGACY`.
+- Registration status `AWAITING_EMAIL_VERIFICATION`.
+- Account status `DISABLED`.
+- No active password credential.
+- Admin authorization and applicable country or organizational scope.
+
+Method B, `PENDING_REVIEW`, `ACTIVE` and `SUSPENDED` accounts are excluded.
+
+#### Assessment
+
+The Admin must record one of two assessment paths:
+
+- `CORRECTION_REQUIRED`
+- `NO_CORRECTION_REQUIRED`
+
+Identity correction and applicant ownership verification are separate actions.
+
+Corrected identity records must remain `UNVERIFIED` until verified through the applicable identity-verification process.
+
+The Admin must record the verification method, reason and outcome.
+
+#### Approval
+
+The current policy permits Single Admin Approval.
+
+The same authorized Admin may open, assess, verify ownership and approve or reject the assistance case.
+
+All actions must be audited.
+
+Risk-Based Second Admin Approval may be considered as a future security enhancement. It is not mandatory for the current phase.
+
+#### Waiting Period
+
+The default waiting period for applicant-provided information is 14 days.
+
+The period must be configurable. An authorized Admin may extend it with a recorded reason while the case is awaiting information.
+
+Reminders should be sent before expiry. Inactivity results in case expiry without deleting the original registration.
+
+#### Replacement Email
+
+After approval, the applicant may proceed to replacement-email verification.
+
+The proposed token purpose is `METHOD_A_EMAIL_CHANGE`, subject to technical verification of the existing token mechanism.
+
+The new email must be verified through OTP before it becomes `VERIFIED`.
+
+Assistance approval must not automatically:
+
+- Verify the new email.
+- Verify National ID or WhatsApp.
+- Activate the account.
+- Set or replace a password.
+- Assign a role or access level.
+- Reactivate a disabled or suspended account.
+
+After successful email verification, the registration continues through the applicable Method A lifecycle. The exact status transition must be reconciled with the implementation and lifecycle specification.
+
+#### Case Governance
+
+Assistance case status must be separate from registration and account status.
+
+Only one active assistance case may exist for a registration.
+
+All case transitions, Admin actions, decisions and relevant identity changes must be audited.
+
+Conflicting email or identity claims must not be transferred automatically. Unresolved conflicts prevent approval.
+
+#### Relationship to ODR-016
+
+ODR-016 remains OPEN and separate. It covers existing users who cannot access their registered or verified email and require account or credential recovery.
+
+This decision does not resolve ODR-016 and must not be used as a substitute for that recovery process.
+
+Detailed workflow requirements are maintained in:
+
+`METHOD-A-REGISTRATION-VERIFICATION-ASSISTANCE-SPEC.md`
+
+**Implementation status:** Policy confirmed; technical design and implementation require further review.
+
+
 ### 3.11 Account Disablement
 
 When an account becomes `DISABLED`:
@@ -1389,6 +1485,7 @@ It must not be conflated with:
 - `UAC_MATRIX.md`
 - `REGISTRATION-TO-USER-LIFECYCLE-SPEC.md`
 - `ISSUE-11-REGISTRATION-LIFECYCLE.md`
+- `METHOD-A-REGISTRATION-VERIFICATION-ASSISTANCE-SPEC.md`
 
 ### Module Specifications
 
