@@ -937,6 +937,127 @@ Expected result:
 - No password reset or account recovery capability is implicitly granted by this assistance workflow.
 
 
+## MAA-022 — New Case After Rejected or Expired Case
+
+**Priority:** High  
+**Type:** Lifecycle / Data Integrity
+
+Preconditions:
+
+- An earlier assistance case for the registration is `REJECTED` or `EXPIRED`.
+
+Actions:
+
+1. Review the previous case history.
+2. Attempt to open a new assistance case for the same registration.
+
+Expected result:
+
+- A new case may be opened after eligibility and history review.
+- The previous case remains unchanged and accessible as historical evidence.
+- The new case is linked to the previous case or its history.
+- The previous terminal case cannot be reopened or modified.
+
+## MAA-023 — Case Closure Requires Reason
+
+**Priority:** High  
+**Type:** Administrative / Audit
+
+Actions:
+
+1. An authorized Admin attempts to close an active case without a reason.
+2. Repeat the action with a valid closure reason.
+
+Expected result:
+
+- Closure without a reason is rejected.
+- Closure with a valid reason is recorded.
+- Actor, timestamp and reason are preserved.
+- Outstanding tokens and OTP requests are invalidated.
+- The case becomes terminal and cannot be reopened.
+
+## MAA-024 — Assistance Token Binding and Purpose Restriction
+
+**Priority:** Critical  
+**Type:** Security / Token Authorization
+
+Test:
+
+- Token used with the wrong case.
+- Token used with the wrong user.
+- Token used after expiry.
+- Token used after consumption.
+- Token used after invalidation.
+- Token presented to a password setup or reset operation.
+- Token presented to an account activation operation.
+
+Expected result:
+
+- Every invalid or mismatched use is rejected.
+- The token authorizes only the intended Method A replacement-email process.
+- No password, account status, role or access-level changes occur.
+- Token values are never exposed in audit logs.
+
+## MAA-025 — Replacement Email Identity and Claim Integrity
+
+**Priority:** Critical  
+**Type:** Identity / Data Integrity
+
+Actions:
+
+1. Submit an eligible replacement email.
+2. Inspect the original and replacement identity records.
+3. Inspect associated email claims before and after verification.
+
+Expected result:
+
+- A separate replacement identity record is created.
+- The original identity history is preserved.
+- The replacement identity remains `PENDING` until successful OTP verification.
+- Conflicting active claims are rejected.
+- The original email claim is not silently reassigned.
+- No other account's identity ownership is changed.
+
+## MAA-026 — OTP Resend and Replacement Email Change
+
+**Priority:** High  
+**Type:** Security / OTP Lifecycle
+
+Actions:
+
+1. Request an OTP for a replacement email.
+2. Attempt repeated requests within the cooldown.
+3. Change the proposed replacement email through the permitted process.
+4. Attempt to use an OTP issued for the previous replacement email.
+
+Expected result:
+
+- Resend cooldown and rate limits are enforced.
+- Previous OTP requests are invalidated when required.
+- OTP for the previous destination cannot verify the new destination.
+- Only the current authorized replacement identity can become `VERIFIED`.
+
+## MAA-027 — Case State Transition Enforcement
+
+**Priority:** Critical  
+**Type:** Lifecycle / State Integrity
+
+Test:
+
+- Attempt an invalid case status transition.
+- Attempt to extend a case outside `AWAITING_INFORMATION`.
+- Attempt to issue a token for a terminal case.
+- Attempt to complete a case without successful replacement-email OTP verification.
+- Attempt to reopen a terminal case.
+
+Expected result:
+
+- Invalid transitions are rejected by the backend.
+- Case history remains consistent.
+- No partial token, identity or OTP changes are committed.
+- All valid transitions are recorded in case events and audit logs.
+
+
 ---
 
 # 9. Duplicate and Concurrent Registration Tests
