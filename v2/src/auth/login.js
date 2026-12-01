@@ -1,4 +1,3 @@
-
 import {
   hashValue
 } from "./crypto.js";
@@ -177,6 +176,15 @@ export async function authenticatePasswordLogin({
          ELSE 0
        END AS is_super_admin,
        CASE
+         WHEN EXISTS (
+           SELECT 1
+           FROM user_roles ur
+           WHERE ur.user_id = u.user_id
+         )
+         THEN 1
+         ELSE 0
+       END AS has_any_role,       
+       CASE
          WHEN i.verification_status = 'PENDING'
           AND i.verified_at IS NULL
           AND u.account_status = 'DISABLED'
@@ -322,8 +330,7 @@ export async function authenticatePasswordLogin({
       : account.registration_status,
     accountStatus: account.account_status,
     accessLevel:
-      bootstrapLoginAllowed ||
-      account.registration_status === "APPROVED"
+      bootstrapLoginAllowed || account.has_any_role === 1
         ? "FULL"
         : "LIMITED"
   };
@@ -380,8 +387,17 @@ export async function authenticateMethodBPasswordLogin({
        u.account_status,
        r.registration_status,
        r.registration_country_id,
-       credential.password_hash
-     FROM user_auth_identities i
+       credential.password_hash,
+       CASE
+         WHEN EXISTS (
+           SELECT 1
+           FROM user_roles ur
+           WHERE ur.user_id = u.user_id
+         )
+         THEN 1
+         ELSE 0
+       END AS has_any_role
+    FROM user_auth_identities i
      INNER JOIN users u
        ON u.user_id = i.user_id
      INNER JOIN user_registration_reviews r
@@ -455,6 +471,8 @@ export async function authenticateMethodBPasswordLogin({
     userId: account.user_id,
     registrationStatus: account.registration_status,
     accountStatus: account.account_status,
-    accessLevel: "FULL"
+    accessLevel: account.has_any_role === 1
+      ? "FULL"
+      : "LIMITED"
   };
 }
