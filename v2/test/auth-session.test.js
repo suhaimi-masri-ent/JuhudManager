@@ -516,3 +516,44 @@ test(
     }
   }
 );
+
+
+test(
+  "session cannot authenticate after registration is rejected",
+  async () => {
+    const database = createDatabase();
+
+    try {
+      const session = await makeSession(database.db);
+
+      database.sqlite.prepare(`
+        UPDATE user_registration_reviews
+        SET registration_status = 'REJECTED'
+        WHERE user_id = ?
+      `).run(TEST_USER_ID);
+
+      database.sqlite.prepare(`
+        UPDATE users
+        SET account_status = 'DISABLED'
+        WHERE user_id = ?
+      `).run(TEST_USER_ID);
+
+      const authenticated = await authenticateSession({
+        db: database.db,
+        env: TEST_ENV,
+        token: session.token
+      });
+
+      assert.equal(authenticated, null);
+
+      const stored = getSession(
+        database.sqlite,
+        session.sessionId
+      );
+
+      assert.ok(stored);
+    } finally {
+      database.close();
+    }
+  }
+);
