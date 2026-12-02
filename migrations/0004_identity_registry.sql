@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS identity_claim_slots (
   claim_id TEXT NOT NULL,
   fingerprint_id TEXT NOT NULL,
   key_version TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
   identity_type TEXT NOT NULL,
   issuer_scope TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -104,7 +105,7 @@ CREATE TABLE IF NOT EXISTS identity_claim_slots (
       identity_type,
       issuer_scope,
       key_version,
-      fingerprint_id
+      fingerprint
     ),
 
   CONSTRAINT uq_identity_slot_claim_version
