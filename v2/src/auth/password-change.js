@@ -58,15 +58,9 @@ async function recordPasswordChangeFailure({
 /**
  * Change the password for an authenticated user.
  *
- * Requirements:
- * - Current password must be verified.
- * - New password must satisfy PASSWORD_POLICY.
- * - New password cannot be the same as current password.
- * - Current authenticated session remains active.
- * - All other active sessions are revoked.
- *
- * Password hash update, other-session revocation and
- * successful audit event are committed in one D1 batch.
+ * The current session is preserved only while both its
+ * inactivity expiry and absolute maximum expiry remain valid.
+ * All other active sessions are revoked.
  */
 export async function changePassword({
   db,
@@ -138,7 +132,6 @@ export async function changePassword({
     );
   }
 
-  // Prevent changing the password to its existing value.
   const samePassword = await verifyPassword(
     newPassword,
     credential.password_hash
@@ -158,9 +151,8 @@ export async function changePassword({
   const metadata = getRequestMetadata(request);
 
   const results = await db.batch([
-    // 1. Replace the active password credential.
-    // Require the current session to remain valid at commit time.
-    // The old hash prevents overwriting a concurrent password change.
+    // 1. Update the password only if the current session
+    // is active and both expiry limits have not passed.
     db.prepare(
       `UPDATE user_credentials
        SET
@@ -185,6 +177,7 @@ export async function changePassword({
              AND user_id = ?4
              AND revoked_at IS NULL
              AND expires_at > ?2
+             AND max_expires_at > ?2
          )`
     ).bind(
       newPasswordHash,
@@ -196,8 +189,7 @@ export async function changePassword({
     ),
 
     // 2. Revoke every other active session.
-    // Keep the session currently performing this action.
-    // This only runs if the credential update succeeded.
+    // This only runs if the password update succeeded.
     db.prepare(
       `UPDATE user_sessions
        SET
@@ -223,8 +215,8 @@ export async function changePassword({
       newPasswordHash
     ),
 
-    // 3. Record the successful password change.
-    // Confirm the current session is still valid and unexpired.
+    // 3. Record success only if the credential changed
+    // and the current session remains within both limits.
     db.prepare(
       `INSERT INTO auth_events (
          event_id,
@@ -263,6 +255,7 @@ export async function changePassword({
            AND user_id = ?2
            AND revoked_at IS NULL
            AND expires_at > ?7
+           AND max_expires_at > ?7
        )`
     ).bind(
       eventId,
