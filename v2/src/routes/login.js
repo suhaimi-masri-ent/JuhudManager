@@ -1,4 +1,3 @@
-
 import { json } from "../lib/http.js";
 
 import {
@@ -228,9 +227,9 @@ async function createLoginSession({
     tokenType: session.tokenType,
     expiresAt: session.expiresAt,
     inactivityMinutes: session.inactivityMinutes,
-    registrationStatus: authentication.registrationStatus,
-    accountStatus: authentication.accountStatus,
-    accessLevel: authentication.accessLevel
+    registrationStatus: session.registrationStatus,
+    accountStatus: session.accountStatus,
+    accessLevel: session.accessLevel
   });
 }
 
