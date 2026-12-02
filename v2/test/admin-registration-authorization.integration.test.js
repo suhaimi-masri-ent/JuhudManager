@@ -553,3 +553,123 @@ test("Country Admin cannot correct identities for LEGACY registrations", async (
     "AWAITING_EMAIL_VERIFICATION"
   );
 });
+
+test("Reject registration requires a non-empty reason", async () => {
+  for (const reason of [undefined, "", "   "]) {
+    const response = await send(
+      `/admin/registrations/${IDS.myMethodA}/reject`,
+      TOKENS.superAdmin,
+      "POST",
+      reason === undefined ? {} : { reason }
+    );
+
+    assert.equal(response.status, 400);
+  }
+
+  const registration = db.prepare(
+    "SELECT registration_status FROM users WHERE uuid = ?"
+  ).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+});
+
+test("Reject registration rejects a reason longer than 1000 characters", async () => {
+  const response = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "x".repeat(1001) }
+  );
+
+  assert.equal(response.status, 400);
+
+  const registration = db.prepare(
+    "SELECT registration_status FROM users WHERE uuid = ?"
+  ).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+});
+
+test("Country Admin can reject METHOD_A registration in assigned country", async () => {
+  const response = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.countryAdmin,
+    "POST",
+    { reason: "  Registration information could not be verified.  " }
+  );
+
+  assert.equal(response.status, 200);
+
+  const registration = db.prepare(`
+    SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
+    FROM users
+    WHERE uuid = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "REJECTED");
+  assert.equal(
+    registration.rejection_reason,
+    "Registration information could not be verified."
+  );
+  assert.equal(registration.reviewed_by, IDS.countryAdmin);
+  assert.ok(registration.reviewed_at);
+});
+
+test("Country Admin cannot reject METHOD_A registration in another country", async () => {
+  const response = await send(
+    `/admin/registrations/${IDS.sgMethodA}/reject`,
+    TOKENS.countryAdmin,
+    "POST",
+    { reason: "Registration rejected." }
+  );
+
+  assert.equal(response.status, 409);
+
+  const registration = db.prepare(
+    "SELECT registration_status FROM users WHERE uuid = ?"
+  ).get(IDS.sgMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+});
+
+test("Country Admin cannot reject LEGACY registration in assigned country", async () => {
+  const response = await send(
+    `/admin/registrations/${IDS.myLegacy}/reject`,
+    TOKENS.countryAdmin,
+    "POST",
+    { reason: "Registration rejected." }
+  );
+
+  assert.equal(response.status, 409);
+
+  const registration = db.prepare(
+    "SELECT registration_status FROM users WHERE uuid = ?"
+  ).get(IDS.myLegacy);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+});
+
+test("Super Admin can reject a LEGACY registration globally", async () => {
+  const response = await send(
+    `/admin/registrations/${IDS.sgLegacy}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Legacy registration failed verification." }
+  );
+
+  assert.equal(response.status, 200);
+
+  const registration = db.prepare(`
+    SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
+    FROM users
+    WHERE uuid = ?
+  `).get(IDS.sgLegacy);
+
+  assert.equal(registration.registration_status, "REJECTED");
+  assert.equal(
+    registration.rejection_reason,
+    "Legacy registration failed verification."
+  );
+  assert.equal(registration.reviewed_by, IDS.superAdmin);
+  assert.ok(registration.reviewed_at);
+});
