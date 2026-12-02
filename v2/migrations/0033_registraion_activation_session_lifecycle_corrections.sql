@@ -259,7 +259,13 @@ BEGIN
     ),
     json_object(
       'registration_status', NEW.registration_status,
-      'account_status', 'DISABLED',
+      'account_status',
+        CASE
+          WHEN NEW.registration_status = 'APPROVED'
+           AND NEW.registration_method <> 'METHOD_B'
+            THEN 'ACTIVE'
+          ELSE 'DISABLED'
+        END,
       'reviewed_by', NEW.reviewed_by,
       'reviewed_at', NEW.reviewed_at,
       'review_reason', NEW.review_reason
