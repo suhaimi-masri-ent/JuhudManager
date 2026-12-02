@@ -744,3 +744,36 @@ test("Rejected registration cannot be approved or rejected again", async () => {
 
   assert.deepEqual(unchanged, original);
 });
+
+
+test("Registration cannot be rejected when the user account is not DISABLED", async () => {
+  sqlite.prepare(`
+    UPDATE users
+    SET account_status = 'ACTIVE'
+    WHERE user_id = ?
+  `).run(IDS.myMethodA);
+
+  const response = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Testing account status protection." }
+  );
+
+  assert.equal(response.status, 409);
+
+  const registration = sqlite.prepare(`
+    SELECT
+      registration_status,
+      rejection_reason,
+      reviewed_by,
+      reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+  assert.equal(registration.rejection_reason, null);
+  assert.equal(registration.reviewed_by, null);
+  assert.equal(registration.reviewed_at, null);
+});
