@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Type APPLY-0001-0034 to confirm production migration"
+        description: "Type APPLY-0001-0035 to confirm production migration"
         required: true
         type: choice
         options:
           - NO
-          - APPLY-0001-0034
+          - APPLY-0001-0035
         default: NO
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
 
     if: >-
       github.ref == 'refs/heads/main' &&
-      inputs.confirmation == 'APPLY-0001-0034'
+      inputs.confirmation == 'APPLY-0001-0035'
 
     defaults:
       run:
@@ -71,8 +71,8 @@ jobs:
               -type f -name '*.sql' | sort
           )
 
-          if [ "${#FILES[@]}" -ne 34 ]; then
-            echo "::error::Expected exactly 34 migration files."
+          if [ "${#FILES[@]}" -ne 35 ]; then
+            echo "::error::Expected exactly 35 migration files."
             exit 1
           fi
 
@@ -86,7 +86,7 @@ jobs:
             fi
           done
 
-          echo "PASS: Migration sequence 0001-0034."
+          echo "PASS: Migration sequence 0001-0035."
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
@@ -127,7 +127,7 @@ jobs:
             .split("\n")
             .filter(Boolean);
 
-          if (expected.length !== 34) {
+          if (expected.length !== 35) {
             throw new Error("Expected migration list is incomplete.");
           }
 
@@ -170,10 +170,10 @@ jobs:
 
           const applied = ledger.map(row => row.name);
 
-          if (applied.length < 23 || applied.length > 34) {
+          if (applied.length < 23 || applied.length > 35) {
             throw new Error(
               `Unexpected Production migration count: ${applied.length}. ` +
-              "Expected a valid state between 0023 and 0034."
+              "Expected a valid state between 0023 and 0035."
             );
           }
 
@@ -281,7 +281,7 @@ jobs:
           console.log("PASS: Existing registration records satisfy migration 0027 constraints.");
 
           console.log(
-            applied.length === 34
+            applied.length === 35
               ? "ALREADY_COMPLETE=true"
               : "ALREADY_COMPLETE=false"
           );
@@ -349,7 +349,7 @@ jobs:
           const applied = (payload.result?.[0]?.results ?? [])
             .map(row => row.name);
 
-          if (applied.length === 34) {
+          if (applied.length === 35) {
             console.log("All migrations are already applied. Nothing to do.");
             process.exit(0);
           }
@@ -424,13 +424,13 @@ jobs:
           const applied = (payload.result?.[0]?.results ?? [])
             .map(row => row.name);
 
-          if (applied.length !== 34) {
+          if (applied.length !== 35) {
             throw new Error(
-              `Expected 34 applied migrations, found ${applied.length}.`
+              `Expected 35 applied migrations, found ${applied.length}.`
             );
           }
 
-          for (let i = 0; i < 34; i++) {
+          for (let i = 0; i < 35; i++) {
             if (applied[i] !== expected[i]) {
               throw new Error(
                 `Final ledger mismatch at ${expected[i]}.`
@@ -438,7 +438,7 @@ jobs:
             }
           }
 
-          console.log("SUCCESS: Production migration ledger 0001-0034 verified.");
+          console.log("SUCCESS: Production migration ledger 0001-0035 verified.");
           NODE
 
       - name: Show final remote migration status
