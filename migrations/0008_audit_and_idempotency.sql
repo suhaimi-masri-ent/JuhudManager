@@ -164,6 +164,10 @@ CREATE TABLE IF NOT EXISTS idempotency_records (
 
   lease_expires_at TEXT,
 
+  -- Changes whenever an expired lease is reclaimed.
+  -- Finalization must match the current lease token.
+  lease_token TEXT NOT NULL,
+
   completed_at TEXT,
 
   created_at TEXT NOT NULL
