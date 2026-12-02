@@ -3,15 +3,18 @@ name: JuhudManager New Core CI
 on:
   push:
     branches:
+      - main
       - new-main-preparation
   pull_request:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
