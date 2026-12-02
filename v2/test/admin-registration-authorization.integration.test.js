@@ -972,3 +972,156 @@ test("Reject registration trims reason and rejects whitespace-only or over-limit
   );
 });
 
+
+test("Reject registration requires a valid administrator session", async () => {
+  const path = `/admin/registrations/${IDS.myMethodA}/reject`;
+  const body = JSON.stringify({
+    reason: "Testing authentication protection."
+  });
+
+  const missingTokenRequest = new Request(
+    `https://example.test${path}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body
+    }
+  );
+
+  const missingTokenResponse =
+    await handleAdminRegistrationRequest(
+      missingTokenRequest,
+      env,
+      new URL(missingTokenRequest.url)
+    );
+
+  assert.equal(missingTokenResponse.status, 401);
+
+  const invalidTokenResponse = await send(
+    path,
+    "invalid-registration-admin-token",
+    "POST",
+    { reason: "Testing authentication protection." }
+  );
+
+  assert.equal(invalidTokenResponse.status, 401);
+
+  const registration = sqlite.prepare(`
+    SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+  assert.equal(registration.rejection_reason, null);
+  assert.equal(registration.reviewed_by, null);
+  assert.equal(registration.reviewed_at, null);
+});
+
+
+test("Reject registration rejects malformed JSON without changing records", async () => {
+  const path = `/admin/registrations/${IDS.myMethodA}/reject`;
+
+  const request = new Request(
+    `https://example.test${path}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${TOKENS.superAdmin}`,
+        "Content-Type": "application/json"
+      },
+      body: "{ invalid json"
+    }
+  );
+
+  const response = await handleAdminRegistrationRequest(
+    request,
+    env,
+    new URL(request.url)
+  );
+
+  assert.equal(response.status, 400);
+
+  const registration = sqlite.prepare(`
+    SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+  assert.equal(registration.rejection_reason, null);
+  assert.equal(registration.reviewed_by, null);
+  assert.equal(registration.reviewed_at, null);
+});
+
+
+test("Reject registration refuses records with existing review metadata", async () => {
+  sqlite.prepare(`
+    UPDATE user_registration_reviews
+    SET reviewed_by = ?
+    WHERE user_id = ?
+  `).run(IDS.superAdmin, IDS.myMethodA);
+
+  const reviewerAlreadySet = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Testing existing reviewer protection." }
+  );
+
+  assert.equal(reviewerAlreadySet.status, 409);
+
+  sqlite.prepare(`
+    UPDATE user_registration_reviews
+    SET reviewed_by = NULL, reviewed_at = '2026-12-01T10:00:00.000Z'
+    WHERE user_id = ?
+  `).run(IDS.myMethodA);
+
+  const reviewTimeAlreadySet = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Testing existing review timestamp protection." }
+  );
+
+  assert.equal(reviewTimeAlreadySet.status, 409);
+
+  const registration = sqlite.prepare(`
+    SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "PENDING_REVIEW");
+  assert.equal(registration.rejection_reason, null);
+  assert.equal(registration.reviewed_by, null);
+  assert.equal(
+    registration.reviewed_at,
+    "2026-12-01T10:00:00.000Z"
+  );
+});
+
+
+test("Reject registration refuses an unknown registration ID", async () => {
+  const unknownUserId = "77777777-7777-4777-8777-777777777777";
+
+  const response = await send(
+    `/admin/registrations/${unknownUserId}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Testing unknown registration protection." }
+  );
+
+  assert.equal(response.status, 409);
+
+  const totalRejected = sqlite.prepare(`
+    SELECT COUNT(*) AS total
+    FROM user_registration_reviews
+    WHERE registration_status = 'REJECTED'
+  `).get();
+
+  assert.equal(totalRejected.total, 0);
+});
+
