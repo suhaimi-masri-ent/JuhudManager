@@ -160,7 +160,13 @@ WHEN NOT EXISTS (
   FROM identity_claims c
   WHERE c.claim_id = NEW.claim_id
     AND c.individual_id = NEW.individual_id
-    AND c.claim_status IN ('RESERVED', 'VERIFIED')
+    AND (
+      c.claim_status = 'VERIFIED'
+      OR (
+        c.claim_status = 'RESERVED'
+        AND c.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      )
+    )
 )
 BEGIN
   SELECT RAISE(ABORT, 'Identity claim is not eligible for case linking');
