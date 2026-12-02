@@ -34,6 +34,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Run isolated migration verification
+        run: node scripts/verify-migrations.mjs        
+
       - name: Validate frontend JavaScript syntax
         run: |
           node --check web/assets/js/api.js
