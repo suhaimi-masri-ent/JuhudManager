@@ -125,6 +125,106 @@ function verifyLegacyCancelledFixture(db, stage) {
   pass(`Legacy CANCELLED registration preserved ${stage}.`);
 }
 
+
+function verifyRegistrationCaseBackfill(db) {
+  const counts = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM user_registration_reviews) AS legacy_count,
+      (SELECT COUNT(*) FROM registration_cases) AS case_count,
+      (SELECT COUNT(*) FROM registration_case_legacy_map) AS map_count
+  `).get();
+
+  assert.equal(
+    counts.case_count,
+    counts.legacy_count,
+    "Registration case count does not match legacy review count."
+  );
+
+  assert.equal(
+    counts.map_count,
+    counts.legacy_count,
+    "Legacy mapping count does not match legacy review count."
+  );
+
+  const mismatches = db.prepare(`
+    SELECT r.user_id
+    FROM user_registration_reviews r
+    LEFT JOIN registration_cases c
+      ON c.user_id = r.user_id
+    LEFT JOIN registration_case_legacy_map m
+      ON m.user_id = r.user_id
+     AND m.registration_id = c.registration_id
+    WHERE
+      c.registration_id IS NULL
+      OR m.user_id IS NULL
+      OR c.registration_method IS NOT r.registration_method
+      OR c.registration_country_id IS NOT r.registration_country_id
+      OR c.registration_status IS NOT r.registration_status
+      OR c.reviewed_by IS NOT r.reviewed_by
+      OR c.reviewed_at IS NOT r.reviewed_at
+      OR c.rejection_reason IS NOT r.rejection_reason
+      OR c.cancellation_reason IS NOT r.cancellation_reason
+      OR c.review_reason IS NOT r.review_reason
+      OR c.admin_assisted_recovery_at IS NOT r.admin_assisted_recovery_at
+      OR c.admin_assisted_recovery_by IS NOT r.admin_assisted_recovery_by
+      OR c.admin_assisted_recovery_method IS NOT r.admin_assisted_recovery_method
+      OR c.admin_assisted_recovery_reason IS NOT r.admin_assisted_recovery_reason
+      OR c.draft_expires_at IS NOT r.draft_expires_at
+      OR c.retention_started_at IS NOT r.retention_started_at
+      OR c.draft_expired_at IS NOT r.draft_expired_at
+      OR c.created_at IS NOT r.created_at
+      OR c.updated_at IS NOT r.updated_at
+  `).all();
+
+  assert.equal(
+    mismatches.length,
+    0,
+    `Registration case backfill mismatches: ${JSON.stringify(mismatches)}`
+  );
+
+  pass("Migration 0036 preserves all legacy registration data.");
+
+  const fixture = db.prepare(`
+    SELECT user_id
+    FROM registration_case_legacy_map
+    LIMIT 1
+  `).get();
+
+  assert.ok(fixture, "Legacy mapping fixture is missing.");
+
+  expectRejected(
+    () => db.prepare(`
+      UPDATE registration_case_legacy_map
+      SET mapped_at = mapped_at
+      WHERE user_id = ?
+    `).run(fixture.user_id),
+    "Legacy registration case mapping is immutable.",
+    "Legacy mapping update protection"
+  );
+
+  expectRejected(
+    () => db.prepare(`
+      DELETE FROM registration_case_legacy_map
+      WHERE user_id = ?
+    `).run(fixture.user_id),
+    "Legacy registration case mapping cannot be deleted.",
+    "Legacy mapping deletion protection"
+  );
+
+  const foreignKeys = db.prepare(
+    "PRAGMA foreign_key_check;"
+  ).all();
+
+  assert.equal(
+    foreignKeys.length,
+    0,
+    `Foreign key violations after migration 0036: ${JSON.stringify(foreignKeys)}`
+  );
+
+  pass("Migration 0036 foreign key integrity.");
+}
+
+
 if (!existsSync(MIGRATIONS_DIR)) {
   fail(`Migration directory not found: ${MIGRATIONS_DIR}`);
 }
@@ -235,6 +335,10 @@ try {
       throw new Error(`Migration failed: ${file}\n${error.message}`);
     }
 
+    if (migrationNumber === 36) {
+      verifyRegistrationCaseBackfill(db);
+    }
+
     if (migrationNumber === 27) {
       verifyLegacyCancelledFixture(
         db,
@@ -245,7 +349,7 @@ try {
 
   verifyLegacyCancelledFixture(
     db,
-    "after all migrations through 0035"
+    "after all migrations through 0036"
   );
 
   const repairedSession = db.prepare(`
