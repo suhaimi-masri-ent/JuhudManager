@@ -479,3 +479,44 @@ BEFORE DELETE ON appeal_events
 BEGIN
   SELECT RAISE(ABORT, 'Appeal events cannot be deleted');
 END;
+
+
+
+-- ============================================================
+-- 7. TERMINAL RECORD PROTECTION
+-- ============================================================
+
+-- Closed Assistance Cases cannot be reopened or modified.
+-- A new assistance process must create a new record.
+
+CREATE TRIGGER IF NOT EXISTS trg_assistance_terminal
+BEFORE UPDATE ON assistance_cases
+FOR EACH ROW
+WHEN OLD.assistance_status IN (
+  'RESOLVED',
+  'CLOSED_INACTIVE',
+  'CLOSED',
+  'CANCELLED'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Closed Assistance Cases cannot be modified');
+END;
+
+-- Completed or withdrawn appeals are terminal.
+-- A new appeal, if permitted by policy, must create a new record.
+
+CREATE TRIGGER IF NOT EXISTS trg_appeals_terminal
+BEFORE UPDATE ON registration_appeals
+FOR EACH ROW
+WHEN OLD.appeal_status IN (
+  'UPHELD',
+  'OVERTURNED',
+  'WITHDRAWN',
+  'CLOSED'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Completed Appeals cannot be modified');
+END;
+
+
+
