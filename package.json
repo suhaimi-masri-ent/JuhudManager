@@ -6,7 +6,7 @@
   "description": "JuhudManager New Core",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "check": "node --check src/index.js && node --check src/core/errors.js",
+    "check": "find src test -type f -name '*.js' -print0 | xargs -0 -n1 node --check",
     "build": "wrangler deploy --dry-run --config wrangler.jsonc",
     "dev": "wrangler dev --config wrangler.jsonc"
   },

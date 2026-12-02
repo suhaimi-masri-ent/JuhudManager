@@ -1,9 +1,11 @@
 export class AppError extends Error {
-  constructor(code, message, status = 400) {
+  constructor(code, message, status = 400, options = {}) {
     super(message);
+
     this.name = "AppError";
     this.code = code;
     this.status = status;
+    this.expose = options.expose ?? status < 500;
   }
 }
 
