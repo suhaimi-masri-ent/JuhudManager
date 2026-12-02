@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 
 const sessions = new Map();
+
 const assistedCalls = {
   approve: 0,
   issueToken: 0
@@ -94,7 +95,11 @@ function seedRegistration(userId, method, countryId) {
       updated_at
     )
     VALUES (?, ?, ?, 'DISABLED', '2026-12-01', '2026-12-01')
-  `).run(userId, `Test ${method} ${countryId}`, `${userId}@example.test`);
+  `).run(
+    userId,
+    `Test ${method} ${countryId}`,
+    `${userId}@example.test`
+  );
 
   sqlite.prepare(`
     INSERT INTO user_registration_reviews (
@@ -208,7 +213,9 @@ function setupDatabase() {
   seedRegistration(IDS.sgLegacy, "LEGACY", "SG");
 
   env = {
-    DB: createD1Adapter(sqlite)
+    DB: createD1Adapter(sqlite),
+    HMAC_SECRET: "integration-test-hmac-secret",
+    ENCRYPTION_KEY: "integration-test-encryption-key"
   };
 
   sessions.clear();
@@ -311,7 +318,11 @@ test("Country Admin can list only assigned-country Method A registrations", asyn
 });
 
 test("Country Admin cannot read another country's or LEGACY registration details", async () => {
-  for (const userId of [IDS.sgMethodA, IDS.myLegacy, IDS.sgLegacy]) {
+  for (const userId of [
+    IDS.sgMethodA,
+    IDS.myLegacy,
+    IDS.sgLegacy
+  ]) {
     const response = await send(
       `/admin/registrations/${userId}`,
       TOKENS.countryAdmin
@@ -405,4 +416,140 @@ test("Country Admin cannot approve assisted recovery or issue recovery tokens", 
 
   assert.equal(assistedCalls.approve, 0);
   assert.equal(assistedCalls.issueToken, 0);
+});
+
+test("Country Admin loses access when the country assignment is inactive", async () => {
+  sqlite.prepare(`
+    UPDATE user_country_assignments
+    SET assignment_status = 'INACTIVE'
+    WHERE user_id = ? AND country_id = 'MY'
+  `).run(IDS.countryAdmin);
+
+  const list = await send(
+    "/admin/registrations",
+    TOKENS.countryAdmin
+  );
+
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).count, 0);
+
+  const detail = await send(
+    `/admin/registrations/${IDS.myMethodA}`,
+    TOKENS.countryAdmin
+  );
+
+  assert.equal(detail.status, 404);
+
+  const approval = await send(
+    `/admin/registrations/${IDS.myMethodA}/approve`,
+    TOKENS.countryAdmin,
+    "POST"
+  );
+
+  assert.equal(approval.status, 409);
+
+  const unchanged = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(unchanged.registration_status, "PENDING_REVIEW");
+});
+
+test("Country Admin loses access when the assigned country is inactive", async () => {
+  sqlite.prepare(`
+    UPDATE countries
+    SET country_status = 'INACTIVE'
+    WHERE country_id = 'MY'
+  `).run();
+
+  const list = await send(
+    "/admin/registrations",
+    TOKENS.countryAdmin
+  );
+
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).count, 0);
+
+  const detail = await send(
+    `/admin/registrations/${IDS.myMethodA}`,
+    TOKENS.countryAdmin
+  );
+
+  assert.equal(detail.status, 404);
+
+  const approval = await send(
+    `/admin/registrations/${IDS.myMethodA}/approve`,
+    TOKENS.countryAdmin,
+    "POST"
+  );
+
+  assert.equal(approval.status, 409);
+});
+
+test("Country Admin cannot correct identities for another country's registration", async () => {
+  sqlite.prepare(`
+    UPDATE user_registration_reviews
+    SET registration_status = 'AWAITING_EMAIL_VERIFICATION'
+    WHERE user_id = ?
+  `).run(IDS.sgMethodA);
+
+  const response = await send(
+    `/admin/registrations/${IDS.sgMethodA}/recover-identities`,
+    TOKENS.countryAdmin,
+    "POST",
+    {
+      whatsapp: "+60123456789",
+      ownerVerified: true,
+      verificationMethod: "DIRECT_CONTACT",
+      reason: "Testing country authorization boundary"
+    }
+  );
+
+  assert.equal(response.status, 409);
+
+  const unchanged = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.sgMethodA);
+
+  assert.equal(
+    unchanged.registration_status,
+    "AWAITING_EMAIL_VERIFICATION"
+  );
+});
+
+test("Country Admin cannot correct identities for LEGACY registrations", async () => {
+  sqlite.prepare(`
+    UPDATE user_registration_reviews
+    SET registration_status = 'AWAITING_EMAIL_VERIFICATION'
+    WHERE user_id = ?
+  `).run(IDS.myLegacy);
+
+  const response = await send(
+    `/admin/registrations/${IDS.myLegacy}/recover-identities`,
+    TOKENS.countryAdmin,
+    "POST",
+    {
+      whatsapp: "+60123456789",
+      ownerVerified: true,
+      verificationMethod: "DIRECT_CONTACT",
+      reason: "Testing legacy authorization boundary"
+    }
+  );
+
+  assert.equal(response.status, 409);
+
+  const unchanged = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myLegacy);
+
+  assert.equal(
+    unchanged.registration_status,
+    "AWAITING_EMAIL_VERIFICATION"
+  );
 });
