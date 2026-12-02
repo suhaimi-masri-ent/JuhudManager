@@ -1,13 +1,8 @@
+
 name: JuhudManager New Core CI
 
 on:
-  push:
-    branches:
-      - main
-      - new-main-preparation
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
