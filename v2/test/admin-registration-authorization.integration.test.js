@@ -566,9 +566,11 @@ test("Reject registration requires a non-empty reason", async () => {
     assert.equal(response.status, 400);
   }
 
-  const registration = db.prepare(
-    "SELECT registration_status FROM users WHERE uuid = ?"
-  ).get(IDS.myMethodA);
+  const registration = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
 
   assert.equal(registration.registration_status, "PENDING_REVIEW");
 });
@@ -583,9 +585,11 @@ test("Reject registration rejects a reason longer than 1000 characters", async (
 
   assert.equal(response.status, 400);
 
-  const registration = db.prepare(
-    "SELECT registration_status FROM users WHERE uuid = ?"
-  ).get(IDS.myMethodA);
+  const registration = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
 
   assert.equal(registration.registration_status, "PENDING_REVIEW");
 });
@@ -600,10 +604,10 @@ test("Country Admin can reject METHOD_A registration in assigned country", async
 
   assert.equal(response.status, 200);
 
-  const registration = db.prepare(`
+  const registration = sqlite.prepare(`
     SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
-    FROM users
-    WHERE uuid = ?
+    FROM user_registration_reviews
+    WHERE user_id = ?
   `).get(IDS.myMethodA);
 
   assert.equal(registration.registration_status, "REJECTED");
@@ -613,6 +617,15 @@ test("Country Admin can reject METHOD_A registration in assigned country", async
   );
   assert.equal(registration.reviewed_by, IDS.countryAdmin);
   assert.ok(registration.reviewed_at);
+
+  const user = sqlite.prepare(`
+    SELECT user_id, account_status
+    FROM users
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.ok(user);
+  assert.equal(user.account_status, "DISABLED");
 });
 
 test("Country Admin cannot reject METHOD_A registration in another country", async () => {
@@ -625,9 +638,11 @@ test("Country Admin cannot reject METHOD_A registration in another country", asy
 
   assert.equal(response.status, 409);
 
-  const registration = db.prepare(
-    "SELECT registration_status FROM users WHERE uuid = ?"
-  ).get(IDS.sgMethodA);
+  const registration = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.sgMethodA);
 
   assert.equal(registration.registration_status, "PENDING_REVIEW");
 });
@@ -642,9 +657,11 @@ test("Country Admin cannot reject LEGACY registration in assigned country", asyn
 
   assert.equal(response.status, 409);
 
-  const registration = db.prepare(
-    "SELECT registration_status FROM users WHERE uuid = ?"
-  ).get(IDS.myLegacy);
+  const registration = sqlite.prepare(`
+    SELECT registration_status
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myLegacy);
 
   assert.equal(registration.registration_status, "PENDING_REVIEW");
 });
@@ -659,10 +676,10 @@ test("Super Admin can reject a LEGACY registration globally", async () => {
 
   assert.equal(response.status, 200);
 
-  const registration = db.prepare(`
+  const registration = sqlite.prepare(`
     SELECT registration_status, rejection_reason, reviewed_by, reviewed_at
-    FROM users
-    WHERE uuid = ?
+    FROM user_registration_reviews
+    WHERE user_id = ?
   `).get(IDS.sgLegacy);
 
   assert.equal(registration.registration_status, "REJECTED");
