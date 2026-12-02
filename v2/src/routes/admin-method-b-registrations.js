@@ -808,9 +808,9 @@ async function reviewRegistration({
     );
   }
 
-  // Migration 0027 automatically changes account status and writes
-  // the decision audit. Migration 0030 ensures review_reason is
-  // included in that audit. Do not insert a second audit here.
+  // Migration 0033 keeps Method B accounts DISABLED after approval.
+  // The migration trigger records the decision audit.
+  // Do not insert a second audit here.
   const updated = await db.prepare(
     `SELECT
        r.registration_status,
@@ -830,9 +830,7 @@ async function reviewRegistration({
     !updated ||
     updated.registration_status !== decision ||
     updated.reviewed_by !== administratorId ||
-    updated.account_status !== (
-      decision === "APPROVED" ? "ACTIVE" : "DISABLED"
-    )
+    updated.account_status !== "DISABLED"
   ) {
     throw new Error(
       "Registration decision did not reach its expected final state."
@@ -848,7 +846,7 @@ async function reviewRegistration({
     reviewedAt: updated.reviewed_at,
     reason: updated.review_reason,
     message: decision === "APPROVED"
-      ? "Registration approved. The account is now active."
+      ? "Registration approved. The account remains disabled until activation is completed."
       : "Registration rejected. The account remains disabled."
   });
 }
