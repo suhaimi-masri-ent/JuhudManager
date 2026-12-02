@@ -141,7 +141,11 @@ mock.module("../src/auth/credentials.js", {
       }
       return { passwordSet: true };
     }
-    
+  }
+});
+
+mock.module("../src/auth/method-b-activation.js", {
+  exports: {
     async completeMethodBActivation(input) {
       calls.methodBActivation.push(input);
 
@@ -157,7 +161,7 @@ mock.module("../src/auth/credentials.js", {
         accessLevel: "LIMITED",
         nextStep: "LOGIN_LIMITED_ACCESS"
       };
-    }    
+    }
   }
 });
 
