@@ -11,7 +11,8 @@ import {
 } from "../auth/authorization.js";
 
 import {
-  decryptValue
+  decryptValue,
+  hashValue
 } from "../auth/crypto.js";
 
 const MAX_BODY_BYTES = 4096;
@@ -851,6 +852,177 @@ async function reviewRegistration({
   });
 }
 
+function generateMethodBActivationCode() {
+  const range = 1_000_000_000_000n;
+  const max = 1n << 64n;
+  const limit = (max / range) * range;
+  const random = new Uint32Array(2);
+
+  let value;
+
+  do {
+    crypto.getRandomValues(random);
+    value =
+      (BigInt(random[0]) << 32n) |
+      BigInt(random[1]);
+  } while (value >= limit);
+
+  return String(value % range).padStart(12, "0");
+}
+
+async function issueMethodBActivationCode({
+  db,
+  env,
+  userId,
+  scope,
+  administratorId,
+  reason
+}) {
+  const registration = await getAccessibleRegistration({
+    db,
+    userId,
+    scope
+  });
+
+  if (
+    registration.registration_status !== "APPROVED" ||
+    registration.account_status !== "DISABLED" ||
+    (registration.email && registration.email.trim())
+  ) {
+    throw httpError(
+      "Only an approved, disabled Method B account without an email address can receive an activation code.",
+      409
+    );
+  }
+
+  if (!env.HMAC_SECRET) {
+    throw new Error("Activation security secret is not configured.");
+  }
+
+  const code = generateMethodBActivationCode();
+  const codeHash = await hashValue(
+    env.HMAC_SECRET,
+    `method-b-activation:v1:${code}`
+  );
+
+  const activationCodeId = crypto.randomUUID();
+  const issuedAt = new Date().toISOString();
+  const expiresAt = new Date(
+    Date.now() + 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const invalidatePrevious = db.prepare(
+    `UPDATE method_b_activation_codes
+     SET invalidated_at = ?1
+     WHERE user_id = ?2
+       AND consumed_at IS NULL
+       AND invalidated_at IS NULL`
+  ).bind(issuedAt, userId);
+
+  const insertCode = db.prepare(
+    `INSERT INTO method_b_activation_codes (
+       activation_code_id,
+       user_id,
+       code_hash,
+       hash_key_version,
+       issued_by,
+       issue_reason,
+       expires_at,
+       attempt_count,
+       max_attempts,
+       consumed_at,
+       invalidated_at,
+       created_at
+     )
+     VALUES (
+       ?1, ?2, ?3, 1, ?4, ?5, ?6, 0, 5, NULL, NULL, ?7
+     )`
+  ).bind(
+    activationCodeId,
+    userId,
+    codeHash,
+    administratorId,
+    reason,
+    expiresAt,
+    issuedAt
+  );
+
+  const auditCodeIssue = db.prepare(
+    `INSERT INTO audit_logs (
+       audit_id,
+       actor_user_id,
+       action,
+       entity_type,
+       entity_id,
+       before_json,
+       after_json,
+       reason,
+       created_at
+     )
+     SELECT
+       lower(hex(randomblob(16))),
+       ?1,
+       'METHOD_B_ACTIVATION_CODE_ISSUED',
+       'USER',
+       ?2,
+       NULL,
+       ?3,
+       ?4,
+       ?5
+     WHERE EXISTS (
+       SELECT 1
+       FROM method_b_activation_codes
+       WHERE activation_code_id = ?6
+         AND user_id = ?2
+         AND issued_by = ?1
+         AND consumed_at IS NULL
+         AND invalidated_at IS NULL
+     )`
+  ).bind(
+    administratorId,
+    userId,
+    JSON.stringify({
+      activationCodeId,
+      issuedAt,
+      expiresAt,
+      maxAttempts: 5,
+      hashKeyVersion: 1,
+      handover: "ADMIN_CONTROLLED_MANUAL_HANDOVER"
+    }),
+    reason,
+    issuedAt,
+    activationCodeId
+  );
+
+  // D1 batch is transactional: if code creation or audit fails,
+  // invalidation of the previous code is rolled back too.
+  const results = await db.batch([
+    invalidatePrevious,
+    insertCode,
+    auditCodeIssue
+  ]);
+
+  if (
+    (results?.[1]?.meta?.changes ?? 0) !== 1 ||
+    (results?.[2]?.meta?.changes ?? 0) !== 1
+  ) {
+    throw httpError(
+      "Activation code could not be issued and audited. Refresh and retry.",
+      409
+    );
+  }
+
+  return json({
+    ok: true,
+    userId,
+    activationCode: code,
+    issuedAt,
+    expiresAt,
+    maxAttempts: 5,
+    message: "Show this code to the user once through an approved secure handover. It will not be shown again."
+  });
+}
+
 export async function handleAdminMethodBRegistrationRequest(
   request,
   env,
@@ -986,6 +1158,32 @@ export async function handleAdminMethodBRegistrationRequest(
         reason: validateReason(body)
       });
     }
+
+    const activationMatch = url.pathname.match(
+      /^\/admin\/method-b\/registrations\/([0-9a-f-]{36})\/activation-code$/i
+    );
+
+    if (
+      activationMatch &&
+      request.method === "POST"
+    ) {
+      const userId = activationMatch[1];
+
+      if (!validUserId(userId)) {
+        throw httpError("Invalid user ID.", 400);
+      }
+
+      const body = await readJson(request);
+
+      return await issueMethodBActivationCode({
+        db: env.DB,
+        env,
+        userId,
+        scope,
+        administratorId: session.userId,
+        reason: validateReason(body)
+      });
+    }    
 
     throw httpError("Method B Admin endpoint not found.", 404);
   } catch (error) {
