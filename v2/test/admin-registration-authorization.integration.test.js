@@ -844,3 +844,46 @@ test("Registration details expose the rejection decision and audit fields", asyn
   assert.ok(body.registration.reviewedAt);
 });
 
+
+test("Rejected registration moves from pending list to rejected list", async () => {
+  const rejection = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Required information was not verified." }
+  );
+
+  assert.equal(rejection.status, 200);
+
+  const pendingResponse = await send(
+    "/admin/registrations",
+    TOKENS.superAdmin
+  );
+
+  assert.equal(pendingResponse.status, 200);
+
+  const pendingBody = await pendingResponse.json();
+
+  assert.equal(
+    pendingBody.registrations.some(
+      item => item.userId === IDS.myMethodA
+    ),
+    false
+  );
+
+  const rejectedResponse = await send(
+    "/admin/registrations?status=REJECTED",
+    TOKENS.superAdmin
+  );
+
+  assert.equal(rejectedResponse.status, 200);
+
+  const rejectedBody = await rejectedResponse.json();
+
+  const rejected = rejectedBody.registrations.find(
+    item => item.userId === IDS.myMethodA
+  );
+
+  assert.ok(rejected);
+  assert.equal(rejected.registrationStatus, "REJECTED");
+});
