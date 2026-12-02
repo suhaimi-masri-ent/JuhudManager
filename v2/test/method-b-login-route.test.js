@@ -79,7 +79,10 @@ mock.module("../src/auth/sessions.js", {
         token: "test-access-token",
         tokenType: "Bearer",
         expiresAt: "2026-12-01T00:00:00.000Z",
-        inactivityDays: 30
+        inactivityMinutes: 30,
+        registrationStatus: "APPROVED",
+        accountStatus: "ACTIVE",
+        accessLevel: "LIMITED"
       };
     }
   }
