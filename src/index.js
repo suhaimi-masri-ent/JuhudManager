@@ -1,16 +1,32 @@
+
 import { AppError } from "./core/errors.js";
 import { jsonResponse } from "./core/http.js";
 import { createRouter } from "./core/router.js";
 
 const router = createRouter();
 
-router.add("GET", "/health", ({ env }) => {
-  return jsonResponse({
-    status: "ok",
-    service: "juhudmanager-new-core-api",
-    environment: env.APP_ENV || "development",
-    database: "not_configured"
-  });
+router.add("GET", "/health", async ({ env }) => {
+  try {
+    if (!env.DB) {
+      throw new Error("D1 binding is unavailable.");
+    }
+
+    await env.DB.prepare("SELECT 1 AS connection_test").first();
+
+    return jsonResponse({
+      status: "ok",
+      service: "juhudmanager-new-core-api",
+      environment: env.APP_ENV || "development",
+      database: "connected"
+    });
+  } catch {
+    return jsonResponse({
+      status: "degraded",
+      service: "juhudmanager-new-core-api",
+      environment: env.APP_ENV || "development",
+      database: "unavailable"
+    }, 503);
+  }
 });
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
