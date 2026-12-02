@@ -229,14 +229,15 @@ jobs:
               )
               OR (
                 r.registration_status IN (
-                  'AWAITING_EMAIL_VERIFICATION',
-                  'PENDING_REVIEW'
+                  'APPROVED',
+                  'REJECTED',
+                  'CANCELLED'
                 )
                 AND (
-                  r.reviewed_by IS NOT NULL
-                  OR r.reviewed_at IS NOT NULL
+                  r.reviewed_by IS NULL
+                  OR r.reviewed_at IS NULL
                 )
-              )
+              )              
               OR (
                 r.registration_status = 'REJECTED'
                 AND (
