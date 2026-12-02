@@ -1,3 +1,4 @@
+
 import { json } from "../lib/http.js";
 
 import {
@@ -5,7 +6,8 @@ import {
 } from "../auth/sessions.js";
 
 import {
-  requireSuperAdminRole
+  requireAdminRole,
+  getUserCountryScope
 } from "../auth/authorization.js";
 
 import {
@@ -109,14 +111,20 @@ async function requireAdminSession(request, env) {
     );
   }
 
-  const administrator = await requireSuperAdminRole({
+  const administrator = await requireAdminRole({
+    db: env.DB,
+    session
+  });
+
+  const scope = await getUserCountryScope({
     db: env.DB,
     session
   });
 
   return {
     session,
-    administrator
+    administrator,
+    scope
   };
 }
 
@@ -192,7 +200,7 @@ function normalizeNationalId(value) {
   return normalized;
 }
 
-async function listRegistrations({ db, url }) {
+async function listRegistrations({ db, url, scope }) {
   const status = (
     url.searchParams.get("status") ??
     "PENDING_REVIEW"
@@ -223,13 +231,25 @@ async function listRegistrations({ db, url }) {
      INNER JOIN users u
        ON u.user_id = r.user_id
      WHERE r.registration_status = ?1
-       AND r.registration_method IN ('METHOD_A', 'LEGACY')
+       AND (
+         (?2 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+         OR (
+           ?2 = 0
+           AND r.registration_method = 'METHOD_A'
+           AND EXISTS (
+             SELECT 1 FROM user_country_assignments a
+             INNER JOIN countries c ON c.country_id = a.country_id
+             WHERE a.user_id = ?3
+               AND a.country_id = r.registration_country_id
+               AND a.assignment_role_code = 'ADMIN'
+               AND a.assignment_status = 'ACTIVE'
+               AND c.country_status = 'ACTIVE'
+           )
+         )
+       )
      ORDER BY r.created_at ASC, u.user_id ASC
-     LIMIT ?2`
-  ).bind(
-    status,
-    limit
-  ).all();
+     LIMIT ?4`
+  ).bind(status, scope.isGlobal ? 1 : 0, scope.userId, limit).all();
 
   const registrations = (result?.results ?? []).map(row => ({
     userId: row.user_id,
@@ -255,7 +275,7 @@ async function listRegistrations({ db, url }) {
  * screen. Admin sees type, issuing country, status and dates only.
  */
 
-async function getRegistrationDetails({ db, userId }) {
+async function getRegistrationDetails({ db, userId, scope }) {
   const user = await db.prepare(
     `SELECT
        u.user_id,
@@ -264,6 +284,8 @@ async function getRegistrationDetails({ db, userId }) {
        u.account_status,
        u.created_at,
        u.updated_at,
+       r.registration_method,
+       r.registration_country_id,
        r.registration_status,
        r.reviewed_by,
        r.reviewed_at,
@@ -276,8 +298,24 @@ async function getRegistrationDetails({ db, userId }) {
      INNER JOIN user_registration_reviews r
        ON r.user_id = u.user_id
      WHERE u.user_id = ?1
+       AND (
+         (?2 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+         OR (
+           ?2 = 0
+           AND r.registration_method = 'METHOD_A'
+           AND EXISTS (
+             SELECT 1 FROM user_country_assignments a
+             INNER JOIN countries c ON c.country_id = a.country_id
+             WHERE a.user_id = ?3
+               AND a.country_id = r.registration_country_id
+               AND a.assignment_role_code = 'ADMIN'
+               AND a.assignment_status = 'ACTIVE'
+               AND c.country_status = 'ACTIVE'
+           )
+         )
+       )
      LIMIT 1`
-  ).bind(userId).first();
+  ).bind(userId, scope.isGlobal ? 1 : 0, scope.userId).first();
 
   if (!user) {
     throw httpError("Registration not found.", 404);
@@ -294,10 +332,30 @@ async function getRegistrationDetails({ db, userId }) {
        released_at,
        released_by,
        release_reason
-     FROM user_registration_identity_details
-     WHERE user_id = ?1
-     ORDER BY identity_type, created_at DESC`
-  ).bind(userId).all();
+     FROM user_registration_identity_details i
+     WHERE i.user_id = ?1
+       AND EXISTS (
+         SELECT 1 FROM user_registration_reviews r
+         WHERE r.user_id = i.user_id
+           AND (
+             (?2 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+             OR (
+               ?2 = 0
+               AND r.registration_method = 'METHOD_A'
+               AND EXISTS (
+                 SELECT 1 FROM user_country_assignments a
+                 INNER JOIN countries c ON c.country_id = a.country_id
+                 WHERE a.user_id = ?3
+                   AND a.country_id = r.registration_country_id
+                   AND a.assignment_role_code = 'ADMIN'
+                   AND a.assignment_status = 'ACTIVE'
+                   AND c.country_status = 'ACTIVE'
+               )
+             )
+           )
+       )
+     ORDER BY i.identity_type, i.created_at DESC`
+  ).bind(userId, scope.isGlobal ? 1 : 0, scope.userId).all();
 
   const identities = (identityResult?.results ?? []).map(item => ({
     detailId: item.detail_id,
@@ -315,6 +373,7 @@ async function getRegistrationDetails({ db, userId }) {
   return json({
     ok: true,
     registration: {
+
       userId: user.user_id,
       fullName: user.full_name,
       email: user.email,
@@ -345,7 +404,8 @@ async function reviewRegistration({
   userId,
   reviewerId,
   decision,
-  reason
+  reason,
+  scope
 }) {
   const now = new Date().toISOString();
 
@@ -366,17 +426,34 @@ async function reviewRegistration({
        AND reviewed_by IS NULL
        AND reviewed_at IS NULL
        AND EXISTS (
-         SELECT 1
-         FROM users u
+         SELECT 1 FROM users u
          WHERE u.user_id = ?5
            AND u.account_status = 'DISABLED'
+       )
+       AND (
+         (?6 = 1 AND registration_method IN ('METHOD_A', 'LEGACY'))
+         OR (
+           ?6 = 0
+           AND registration_method = 'METHOD_A'
+           AND EXISTS (
+             SELECT 1 FROM user_country_assignments a
+             INNER JOIN countries c ON c.country_id = a.country_id
+             WHERE a.user_id = ?7
+               AND a.country_id = user_registration_reviews.registration_country_id
+               AND a.assignment_role_code = 'ADMIN'
+               AND a.assignment_status = 'ACTIVE'
+               AND c.country_status = 'ACTIVE'
+           )
+         )
        )`
   ).bind(
     decision,
     reviewerId,
     now,
     rejectionReason,
-    userId
+    userId,
+    scope.isGlobal ? 1 : 0,
+    scope.userId
   ).run();
 
   const changes = result?.meta?.changes ?? 0;
@@ -517,7 +594,8 @@ async function recoverRegistrationIdentities({
   env,
   userId,
   administratorId,
-  body
+  body,
+  scope
 }) {
   if (!env?.HMAC_SECRET || !env?.ENCRYPTION_KEY) {
     throw new Error("Registration security secrets are not configured.");
@@ -533,8 +611,24 @@ async function recoverRegistrationIdentities({
      INNER JOIN user_registration_reviews r
        ON r.user_id = u.user_id
      WHERE u.user_id = ?1
+       AND (
+         (?2 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+         OR (
+           ?2 = 0
+           AND r.registration_method = 'METHOD_A'
+           AND EXISTS (
+             SELECT 1 FROM user_country_assignments a
+             INNER JOIN countries c ON c.country_id = a.country_id
+             WHERE a.user_id = ?3
+               AND a.country_id = r.registration_country_id
+               AND a.assignment_role_code = 'ADMIN'
+               AND a.assignment_status = 'ACTIVE'
+               AND c.country_status = 'ACTIVE'
+           )
+         )
+       )
      LIMIT 1`
-  ).bind(userId).first();
+  ).bind(userId, scope.isGlobal ? 1 : 0, scope.userId).first();
 
   if (
     !registration ||
@@ -583,9 +677,29 @@ async function recoverRegistrationIdentities({
        WHERE user_id = ?1
          AND identity_type = ?2
          AND identity_status = 'UNVERIFIED'
+         AND EXISTS (
+           SELECT 1 FROM user_registration_reviews r
+           WHERE r.user_id = user_registration_identity_details.user_id
+             AND (
+               (?3 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+               OR (
+                 ?3 = 0
+                 AND r.registration_method = 'METHOD_A'
+                 AND EXISTS (
+                   SELECT 1 FROM user_country_assignments a
+                   INNER JOIN countries c ON c.country_id = a.country_id
+                   WHERE a.user_id = ?4
+                     AND a.country_id = r.registration_country_id
+                     AND a.assignment_role_code = 'ADMIN'
+                     AND a.assignment_status = 'ACTIVE'
+                     AND c.country_status = 'ACTIVE'
+                 )
+               )
+             )
+         )
        ORDER BY created_at DESC
        LIMIT 2`
-    ).bind(userId, replacement.identityType).all();
+    ).bind(userId, replacement.identityType, scope.isGlobal ? 1 : 0, scope.userId).all();
 
     const currentRows = currentResult?.results ?? [];
 
@@ -634,6 +748,7 @@ async function recoverRegistrationIdentities({
     // Retain the old encrypted row as REVOKED history.
     statements.push(
       db.prepare(
+
         `UPDATE user_registration_identity_details
          SET
            identity_status = 'REVOKED',
@@ -652,6 +767,22 @@ async function recoverRegistrationIdentities({
              WHERE r.user_id = ?5
                AND r.registration_status = 'AWAITING_EMAIL_VERIFICATION'
                AND u.account_status = 'DISABLED'
+               AND (
+                 (?7 = 1 AND r.registration_method IN ('METHOD_A', 'LEGACY'))
+                 OR (
+                   ?7 = 0
+                   AND r.registration_method = 'METHOD_A'
+                   AND EXISTS (
+                     SELECT 1 FROM user_country_assignments a
+                     INNER JOIN countries c ON c.country_id = a.country_id
+                     WHERE a.user_id = ?8
+                       AND a.country_id = r.registration_country_id
+                       AND a.assignment_role_code = 'ADMIN'
+                       AND a.assignment_status = 'ACTIVE'
+                       AND c.country_status = 'ACTIVE'
+                   )
+                 )
+               )
            )`
       ).bind(
         now,
@@ -659,7 +790,9 @@ async function recoverRegistrationIdentities({
         input.reason,
         current.detail_id,
         userId,
-        replacement.identityType
+        replacement.identityType,
+        scope.isGlobal ? 1 : 0,
+        scope.userId
       )
     );
 
@@ -835,7 +968,7 @@ export async function handleAdminRegistrationRequest(
   }
 
   try {
-    const { session } = await requireAdminSession(
+    const { session, administrator, scope } = await requireAdminSession(
       request,
       env
     );
@@ -843,7 +976,8 @@ export async function handleAdminRegistrationRequest(
     if (isListRequest) {
       return await listRegistrations({
         db: env.DB,
-        url
+        url,
+        scope
       });
     }
 
@@ -856,7 +990,8 @@ export async function handleAdminRegistrationRequest(
 
       return await getRegistrationDetails({
         db: env.DB,
-        userId
+        userId,
+        scope
       });
     }
 
@@ -874,7 +1009,8 @@ export async function handleAdminRegistrationRequest(
         env,
         userId,
         administratorId: session.userId,
-        body
+        body,
+        scope
       });
 
       return json({
@@ -885,6 +1021,10 @@ export async function handleAdminRegistrationRequest(
     }
 
     if (isAssistedApprovalRequest) {
+      if (administrator.roleCode !== "SUPER_ADMIN") {
+        throw httpError("Super Admin access required for assisted recovery approval.", 403);
+      }
+
       const userId = assistedApprovalMatch[1];
 
       if (!validUserId(userId)) {
@@ -910,6 +1050,10 @@ export async function handleAdminRegistrationRequest(
     }
 
     if (isRecoveryTokenRequest) {
+      if (administrator.roleCode !== "SUPER_ADMIN") {
+        throw httpError("Super Admin access required for recovery token issuance.", 403);
+      }
+
       const userId = recoveryTokenMatch[1];
 
       if (!validUserId(userId)) {
@@ -964,7 +1108,8 @@ export async function handleAdminRegistrationRequest(
       userId,
       reviewerId: session.userId,
       decision,
-      reason
+      reason,
+      scope
     });
 
     return json({
