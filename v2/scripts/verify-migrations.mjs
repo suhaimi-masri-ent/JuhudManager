@@ -9,7 +9,7 @@ import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 
 const MIGRATIONS_DIR = resolve("migrations");
-const EXPECTED_MIGRATION_COUNT = 32;
+const EXPECTED_MIGRATION_COUNT = 34;
 
 const BOOTSTRAP_USER = {
   userId: "6b3b4088-7e19-4efc-a942-387c7880460c",
@@ -269,10 +269,10 @@ try {
     }
   }
 
-  // Verify again after every migration through 0032.
+  // Verify again after every migration through 0034.
   verifyLegacyCancelledFixture(
     db,
-    "after all migrations through 0032"
+    "after all migrations through 0034"
   );
 
   const integrity = db.prepare(
@@ -456,13 +456,15 @@ try {
       user_id,
       token_hash,
       device_type,
-      expires_at
+      expires_at,
+      max_expires_at
     )
     VALUES (
       'test-active-session',
       ?,
       'test-session-token-hash',
       'OTHER',
+      '2099-01-01T00:00:00.000Z',
       '2099-01-01T00:00:00.000Z'
     )
   `).run(activeSessionUserId);
@@ -537,6 +539,7 @@ try {
   console.log("Legacy CANCELLED record preservation: PASS");
   console.log("Foreign key violations: 0");
   console.log("Migration 0032 behavioral tests: 4 passed");
+  console.log("Migrations 0033-0034 integrity checks: PASS");
   console.log("Production D1 accessed: NO");
   console.log("========================================");
 } finally {
