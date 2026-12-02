@@ -192,6 +192,33 @@ try {
       createLegacyCancelledFixture(db);
     }
 
+    // Part 2 continues here.
+
+    if (migrationNumber === 33) {
+      db.prepare(`
+        INSERT INTO user_sessions (
+          session_id,
+          user_id,
+          token_hash,
+          device_type,
+          created_at,
+          last_activity_at,
+          expires_at
+        )
+        VALUES (
+          'test-legacy-session-expiry',
+          ?,
+          'test-legacy-session-expiry-token',
+          'OTHER',
+          '2026-11-01T00:00:00.000Z',
+          '2026-11-01T00:00:00.000Z',
+          '2099-01-01T00:00:00.000Z'
+        )
+      `).run(BOOTSTRAP_USER.userId);
+
+      pass("Legacy session with excessive expiry fixture created.");
+    }
+
     const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
 
     try {
@@ -220,8 +247,29 @@ try {
 
   verifyLegacyCancelledFixture(
     db,
-    "after all migrations through 0034"
+    "after all migrations through 0035"
   );
+
+  const repairedSession = db.prepare(`
+    SELECT expires_at, max_expires_at
+    FROM user_sessions
+    WHERE session_id = 'test-legacy-session-expiry'
+  `).get();
+
+  assert.ok(repairedSession, "Legacy session fixture is missing.");
+
+  assert.equal(
+    repairedSession.expires_at,
+    repairedSession.max_expires_at,
+    "Migration 0035 did not clamp legacy session expiry."
+  );
+
+  assert.equal(
+    repairedSession.max_expires_at,
+    "2026-11-01T12:00:00.000Z"
+  );
+
+  pass("Migration 0035 repairs legacy session expiry.");
 
   const integrity = db.prepare("PRAGMA integrity_check;").all();
 
@@ -434,6 +482,8 @@ try {
 
   pass("Eligible normal registration can be cancelled and audited.");
 
+  // Part 3 continues here.
+
   // -------------------------------------------------------
   // Migration 0033: Method A / Method B approval behavior
   // -------------------------------------------------------
@@ -607,7 +657,7 @@ try {
   console.log("Foreign key violations: 0");
   console.log("Migration 0032 behavioral tests: 4 passed");
   console.log("Migration 0033 Method A/Method B behavioral tests: 4 passed");
-  console.log("Migration 0033-0034 integrity checks: PASS");
+  console.log("Migration 0033-0035 session lifecycle integrity checks: PASS");
   console.log("Production D1 accessed: NO");
   console.log("========================================");
 } finally {
