@@ -1,12 +1,24 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
-test("GET /health returns New Core service status", async () => {
+test("GET /health confirms D1 connection", async () => {
   const request = new Request("https://example.test/health");
 
   const response = await worker.fetch(request, {
-    APP_ENV: "test"
+    APP_ENV: "test",
+    DB: {
+      prepare(sql) {
+        assert.equal(sql, "SELECT 1 AS connection_test");
+
+        return {
+          async first() {
+            return { connection_test: 1 };
+          }
+        };
+      }
+    }
   });
 
   assert.equal(response.status, 200);
@@ -16,7 +28,46 @@ test("GET /health returns New Core service status", async () => {
   assert.equal(body.status, "ok");
   assert.equal(body.service, "juhudmanager-new-core-api");
   assert.equal(body.environment, "test");
-  assert.equal(body.database, "not_configured");
+  assert.equal(body.database, "connected");
+});
+
+test("GET /health reports unavailable when D1 binding is missing", async () => {
+  const request = new Request("https://example.test/health");
+
+  const response = await worker.fetch(request, {
+    APP_ENV: "test"
+  });
+
+  assert.equal(response.status, 503);
+
+  const body = await response.json();
+
+  assert.equal(body.status, "degraded");
+  assert.equal(body.database, "unavailable");
+});
+
+test("GET /health reports unavailable when D1 query fails", async () => {
+  const request = new Request("https://example.test/health");
+
+  const response = await worker.fetch(request, {
+    APP_ENV: "test",
+    DB: {
+      prepare() {
+        return {
+          async first() {
+            throw new Error("Simulated database failure");
+          }
+        };
+      }
+    }
+  });
+
+  assert.equal(response.status, 503);
+
+  const body = await response.json();
+
+  assert.equal(body.status, "degraded");
+  assert.equal(body.database, "unavailable");
 });
 
 test("Unknown route returns 404", async () => {
