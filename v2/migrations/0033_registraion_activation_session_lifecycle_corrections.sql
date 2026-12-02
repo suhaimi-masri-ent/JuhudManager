@@ -215,7 +215,12 @@ WHEN OLD.registration_status = 'PENDING_REVIEW'
  AND NEW.registration_status IN ('APPROVED', 'REJECTED')
 BEGIN
   UPDATE users
-  SET account_status = 'DISABLED',
+  SET account_status = CASE
+        WHEN NEW.registration_status = 'APPROVED'
+         AND NEW.registration_method <> 'METHOD_B'
+          THEN 'ACTIVE'
+        ELSE 'DISABLED'
+      END,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE user_id = NEW.user_id;
 END;
