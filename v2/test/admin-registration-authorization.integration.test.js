@@ -933,3 +933,42 @@ test("Rejected registration list respects Country Admin scope", async () => {
 
   assert.equal(globalBody.count, 4);
 });
+
+test("Reject registration trims reason and rejects whitespace-only or over-limit reasons", async () => {
+  for (const reason of [
+    "   ",
+    "\n\t ",
+    "x".repeat(1001)
+  ]) {
+    const invalid = await send(
+      `/admin/registrations/${IDS.myMethodA}/reject`,
+      TOKENS.superAdmin,
+      "POST",
+      { reason }
+    );
+
+    assert.equal(invalid.status, 400);
+  }
+
+  const accepted = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "  Documents could not be verified.  " }
+  );
+
+  assert.equal(accepted.status, 200);
+
+  const registration = sqlite.prepare(`
+    SELECT registration_status, rejection_reason
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "REJECTED");
+  assert.equal(
+    registration.rejection_reason,
+    "Documents could not be verified."
+  );
+});
+
