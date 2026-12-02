@@ -24,11 +24,8 @@ WHERE max_expires_at IS NOT NULL
     OR expires_at > max_expires_at
   );
 
--- Ensure no session remains without an absolute expiry.
--- Migration 0033 should have populated this for all valid
--- existing session records.
-
-CREATE INDEX IF NOT EXISTS idx_user_sessions_expiry_integrity
-ON user_sessions(expires_at, max_expires_at);
+-- Migration 0034 already provides an index covering
+-- expires_at and max_expires_at for active sessions.
+-- No additional index is required.
 
 -- END MIGRATION 0035
