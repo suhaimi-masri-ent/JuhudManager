@@ -887,3 +887,49 @@ test("Rejected registration moves from pending list to rejected list", async () 
   assert.ok(rejected);
   assert.equal(rejected.registrationStatus, "REJECTED");
 });
+
+
+test("Rejected registration list respects Country Admin scope", async () => {
+  for (const userId of [
+    IDS.myMethodA,
+    IDS.sgMethodA,
+    IDS.myLegacy,
+    IDS.sgLegacy
+  ]) {
+    const response = await send(
+      `/admin/registrations/${userId}/reject`,
+      TOKENS.superAdmin,
+      "POST",
+      { reason: "Testing rejected-list authorization scope." }
+    );
+
+    assert.equal(response.status, 200);
+  }
+
+  const countryResponse = await send(
+    "/admin/registrations?status=REJECTED",
+    TOKENS.countryAdmin
+  );
+
+  assert.equal(countryResponse.status, 200);
+
+  const countryBody = await countryResponse.json();
+
+  assert.equal(countryBody.count, 1);
+  assert.equal(countryBody.registrations[0].userId, IDS.myMethodA);
+  assert.equal(
+    countryBody.registrations[0].registrationMethod,
+    "METHOD_A"
+  );
+
+  const globalResponse = await send(
+    "/admin/registrations?status=REJECTED",
+    TOKENS.superAdmin
+  );
+
+  assert.equal(globalResponse.status, 200);
+
+  const globalBody = await globalResponse.json();
+
+  assert.equal(globalBody.count, 4);
+});
