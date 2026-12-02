@@ -111,58 +111,16 @@ function verifyLegacyCancelledFixture(db, stage) {
     WHERE user_id = ?
   `).get(LEGACY_FIXTURE.userId);
 
-  assert.ok(
-    row,
-    `Legacy registration record is missing ${stage}.`
-  );
+  assert.ok(row, `Legacy registration record is missing ${stage}.`);
 
-  assert.equal(
-    row.registration_method,
-    "LEGACY",
-    `Legacy registration method is incorrect ${stage}.`
-  );
-
-  assert.equal(
-    row.registration_country_id,
-    null,
-    `Legacy registration country must be NULL ${stage}.`
-  );
-
-  assert.equal(
-    row.registration_status,
-    "CANCELLED",
-    `Legacy registration status was not preserved ${stage}.`
-  );
-
-  assert.equal(
-    row.reviewed_by,
-    BOOTSTRAP_USER.userId,
-    `Legacy reviewer was not preserved ${stage}.`
-  );
-
-  assert.equal(
-    row.reviewed_at,
-    LEGACY_FIXTURE.reviewedAt,
-    `Legacy review timestamp was not preserved ${stage}.`
-  );
-
-  assert.equal(
-    row.cancellation_reason,
-    LEGACY_FIXTURE.reason,
-    `Legacy cancellation reason was not preserved ${stage}.`
-  );
-
-  assert.equal(
-    row.created_at,
-    LEGACY_FIXTURE.createdAt,
-    `Legacy creation timestamp was not preserved ${stage}.`
-  );
-
-  assert.equal(
-    row.updated_at,
-    LEGACY_FIXTURE.updatedAt,
-    `Legacy update timestamp was not preserved ${stage}.`
-  );
+  assert.equal(row.registration_method, "LEGACY");
+  assert.equal(row.registration_country_id, null);
+  assert.equal(row.registration_status, "CANCELLED");
+  assert.equal(row.reviewed_by, BOOTSTRAP_USER.userId);
+  assert.equal(row.reviewed_at, LEGACY_FIXTURE.reviewedAt);
+  assert.equal(row.cancellation_reason, LEGACY_FIXTURE.reason);
+  assert.equal(row.created_at, LEGACY_FIXTURE.createdAt);
+  assert.equal(row.updated_at, LEGACY_FIXTURE.updatedAt);
 
   pass(`Legacy CANCELLED registration preserved ${stage}.`);
 }
@@ -230,16 +188,11 @@ try {
       pass("Local bootstrap owner fixture prepared.");
     }
 
-    // Create a realistic old-schema CANCELLED record
-    // immediately before migration 0027 rebuilds the table.
     if (migrationNumber === 27) {
       createLegacyCancelledFixture(db);
     }
 
-    const sql = readFileSync(
-      join(MIGRATIONS_DIR, file),
-      "utf8"
-    );
+    const sql = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
 
     try {
       db.exec("BEGIN;");
@@ -251,16 +204,12 @@ try {
       try {
         db.exec("ROLLBACK;");
       } catch {
-        // Preserve the original migration error.
+        // Preserve original migration error.
       }
 
-      throw new Error(
-        `Migration failed: ${file}\n${error.message}`
-      );
+      throw new Error(`Migration failed: ${file}\n${error.message}`);
     }
 
-    // Immediately verify that migration 0027 preserved
-    // the old registration record and converted it to LEGACY.
     if (migrationNumber === 27) {
       verifyLegacyCancelledFixture(
         db,
@@ -269,33 +218,19 @@ try {
     }
   }
 
-  // Verify again after every migration through 0034.
   verifyLegacyCancelledFixture(
     db,
     "after all migrations through 0034"
   );
 
-  const integrity = db.prepare(
-    "PRAGMA integrity_check;"
-  ).all();
+  const integrity = db.prepare("PRAGMA integrity_check;").all();
 
-  assert.equal(
-    integrity.length,
-    1,
-    "SQLite integrity check returned an unexpected result."
-  );
-
-  assert.equal(
-    integrity[0].integrity_check,
-    "ok",
-    "SQLite integrity check failed."
-  );
+  assert.equal(integrity.length, 1);
+  assert.equal(integrity[0].integrity_check, "ok");
 
   pass("SQLite integrity check.");
 
-  const foreignKeys = db.prepare(
-    "PRAGMA foreign_key_check;"
-  ).all();
+  const foreignKeys = db.prepare("PRAGMA foreign_key_check;").all();
 
   assert.equal(
     foreignKeys.length,
@@ -323,12 +258,7 @@ try {
   for (const triggerName of requiredTriggers) {
     const result = triggerQuery.get(triggerName);
 
-    assert.equal(
-      result.count,
-      1,
-      `Required trigger is missing: ${triggerName}`
-    );
-
+    assert.equal(result.count, 1, `Required trigger is missing: ${triggerName}`);
     pass(`Required trigger exists: ${triggerName}`);
   }
 
@@ -367,11 +297,7 @@ try {
       AND name = 'user_profile_address_history'
   `).get();
 
-  assert.ok(
-    addressHistory,
-    "Address history table is missing."
-  );
-
+  assert.ok(addressHistory, "Address history table is missing.");
   pass("Profile address history table.");
 
   const bootstrapState = db.prepare(`
@@ -380,16 +306,11 @@ try {
     WHERE bootstrap_id = 1
   `).get();
 
-  assert.equal(
-    bootstrapState?.bootstrap_status,
-    "PENDING",
-    "Bootstrap state is invalid."
-  );
-
+  assert.equal(bootstrapState?.bootstrap_status, "PENDING");
   pass("Bootstrap state.");
 
   // -------------------------------------------------------
-  // Migration 0032: behavioral protection tests
+  // Migration 0032: registration cancellation protections
   // -------------------------------------------------------
 
   console.log("");
@@ -397,7 +318,6 @@ try {
 
   const actorId = "test-super-admin-actor";
   const protectedSuperAdminId = actorId;
-
   const activeSessionUserId = "test-active-session-user";
   const normalUserId = "test-normal-cancellation-user";
 
@@ -421,9 +341,6 @@ try {
     VALUES (?)
   `);
 
-  // The bootstrap owner must never be cancellable.
-  // The email is cleared only inside this isolated test DB
-  // so the earlier cancellation prerequisites are satisfied.
   db.prepare(`
     UPDATE users
     SET email = NULL
@@ -433,10 +350,7 @@ try {
   insertReview.run(BOOTSTRAP_USER.userId);
   insertReview.run(protectedSuperAdminId);
 
-  for (const userId of [
-    activeSessionUserId,
-    normalUserId
-  ]) {
+  for (const userId of [activeSessionUserId, normalUserId]) {
     db.prepare(`
       INSERT INTO users (
         user_id,
@@ -507,11 +421,7 @@ try {
     WHERE user_id = ?
   `).get(normalUserId);
 
-  assert.equal(
-    normalRegistration?.registration_status,
-    "CANCELLED",
-    "A normal eligible registration could not be cancelled."
-  );
+  assert.equal(normalRegistration?.registration_status, "CANCELLED");
 
   const cancellationAudit = db.prepare(`
     SELECT COUNT(*) AS count
@@ -520,13 +430,170 @@ try {
       AND entity_id = ?
   `).get(normalUserId);
 
-  assert.equal(
-    cancellationAudit.count,
-    1,
-    "Normal cancellation did not create exactly one audit record."
-  );
+  assert.equal(cancellationAudit.count, 1);
 
   pass("Eligible normal registration can be cancelled and audited.");
+
+  // -------------------------------------------------------
+  // Migration 0033: Method A / Method B approval behavior
+  // -------------------------------------------------------
+
+  console.log("");
+  console.log("Testing Method A / Method B approval and rejection.");
+
+  // The tests focus on the post-review account-status and audit
+  // triggers. We bypass only the initial registration INSERT guard
+  // to create PENDING_REVIEW fixtures directly.
+  //
+  // The review transition guard and approval/account/audit triggers
+  // remain active.
+  const initialGuard = db.prepare(`
+    SELECT sql
+    FROM sqlite_schema
+    WHERE type = 'trigger'
+      AND name = 'trg_registration_method_initial_status_guard'
+  `).get();
+
+  assert.ok(
+    initialGuard?.sql,
+    "Registration initial-state guard is missing."
+  );
+
+  db.exec("DROP TRIGGER trg_registration_method_initial_status_guard;");
+
+  try {
+    db.prepare(`
+      INSERT OR IGNORE INTO countries (
+        country_id,
+        country_code,
+        country_name
+      )
+      VALUES ('MY', 'MY', 'Malaysia')
+    `).run();
+
+    const approvalFixtures = [
+      {
+        method: "METHOD_A",
+        decision: "APPROVED",
+        expected: "ACTIVE"
+      },
+      {
+        method: "METHOD_B",
+        decision: "APPROVED",
+        expected: "DISABLED"
+      },
+      {
+        method: "METHOD_A",
+        decision: "REJECTED",
+        expected: "DISABLED"
+      },
+      {
+        method: "METHOD_B",
+        decision: "REJECTED",
+        expected: "DISABLED"
+      }
+    ];
+
+    for (let index = 0; index < approvalFixtures.length; index++) {
+      const fixture = approvalFixtures[index];
+      const userId = `test-approval-${index + 1}`;
+      const reason = `Automated ${fixture.method} ${fixture.decision} test`;
+
+      db.prepare(`
+        INSERT INTO users (
+          user_id,
+          full_name,
+          email,
+          account_status
+        )
+        VALUES (?, ?, NULL, 'DISABLED')
+      `).run(
+        userId,
+        `Test ${fixture.method} ${fixture.decision}`
+      );
+
+      db.prepare(`
+        INSERT INTO user_registration_reviews (
+          user_id,
+          registration_method,
+          registration_country_id,
+          registration_status,
+          review_reason
+        )
+        VALUES (?, ?, 'MY', 'PENDING_REVIEW', ?)
+      `).run(userId, fixture.method, reason);
+
+      db.prepare(`
+        UPDATE user_registration_reviews
+        SET
+          registration_status = ?,
+          reviewed_by = ?,
+          reviewed_at = '2026-12-02T00:00:00.000Z',
+          rejection_reason = ?
+        WHERE user_id = ?
+      `).run(
+        fixture.decision,
+        actorId,
+        fixture.decision === "REJECTED" ? reason : null,
+        userId
+      );
+
+      const account = db.prepare(`
+        SELECT account_status
+        FROM users
+        WHERE user_id = ?
+      `).get(userId);
+
+      assert.equal(
+        account?.account_status,
+        fixture.expected,
+        `${fixture.method} ${fixture.decision}: incorrect account status.`
+      );
+
+      const audit = db.prepare(`
+        SELECT action, after_json
+        FROM audit_logs
+        WHERE entity_type = 'USER_REGISTRATION'
+          AND entity_id = ?
+          AND action IN (
+            'REGISTRATION_APPROVED',
+            'REGISTRATION_REJECTED'
+          )
+      `).get(userId);
+
+      assert.ok(
+        audit,
+        `${fixture.method} ${fixture.decision}: audit record missing.`
+      );
+
+      assert.equal(
+        audit.action,
+        fixture.decision === "APPROVED"
+          ? "REGISTRATION_APPROVED"
+          : "REGISTRATION_REJECTED"
+      );
+
+      const auditAfter = JSON.parse(audit.after_json);
+
+      assert.equal(
+        auditAfter.registration_status,
+        fixture.decision
+      );
+
+      assert.equal(
+        auditAfter.account_status,
+        fixture.expected,
+        `${fixture.method} ${fixture.decision}: audit account status is incorrect.`
+      );
+
+      pass(
+        `${fixture.method} ${fixture.decision}: account and audit status = ${fixture.expected}.`
+      );
+    }
+  } finally {
+    // Restore the original initial-state guard.
+    db.exec(initialGuard.sql);
+  }
 
   // -------------------------------------------------------
   // Final result
@@ -539,7 +606,8 @@ try {
   console.log("Legacy CANCELLED record preservation: PASS");
   console.log("Foreign key violations: 0");
   console.log("Migration 0032 behavioral tests: 4 passed");
-  console.log("Migrations 0033-0034 integrity checks: PASS");
+  console.log("Migration 0033 Method A/Method B behavioral tests: 4 passed");
+  console.log("Migration 0033-0034 integrity checks: PASS");
   console.log("Production D1 accessed: NO");
   console.log("========================================");
 } finally {
