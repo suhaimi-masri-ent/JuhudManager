@@ -777,3 +777,38 @@ test("Registration cannot be rejected when the user account is not DISABLED", as
   assert.equal(registration.reviewed_by, null);
   assert.equal(registration.reviewed_at, null);
 });
+
+
+test("Reject registration accepts exactly 1000 characters and rejects non-string reasons", async () => {
+  for (const reason of [null, 123, {}, []]) {
+    const invalid = await send(
+      `/admin/registrations/${IDS.myMethodA}/reject`,
+      TOKENS.superAdmin,
+      "POST",
+      { reason }
+    );
+
+    assert.equal(invalid.status, 400);
+  }
+
+  const validReason = "x".repeat(1000);
+
+  const accepted = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: validReason }
+  );
+
+  assert.equal(accepted.status, 200);
+
+  const registration = sqlite.prepare(`
+    SELECT registration_status, rejection_reason
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(registration.registration_status, "REJECTED");
+  assert.equal(registration.rejection_reason, validReason);
+});
+
