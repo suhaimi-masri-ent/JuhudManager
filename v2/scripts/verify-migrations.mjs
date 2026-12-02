@@ -9,7 +9,7 @@ import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 
 const MIGRATIONS_DIR = resolve("migrations");
-const EXPECTED_MIGRATION_COUNT = 35;
+const EXPECTED_MIGRATION_COUNT = 36;
 
 const BOOTSTRAP_USER = {
   userId: "6b3b4088-7e19-4efc-a942-387c7880460c",
