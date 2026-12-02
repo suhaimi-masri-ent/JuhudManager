@@ -176,6 +176,10 @@ function createDatabase() {
       CHECK (consumed_at IS NULL OR invalidated_at IS NULL)
     );
 
+    CREATE UNIQUE INDEX uq_method_b_activation_active
+    ON method_b_activation_codes(user_id)
+    WHERE consumed_at IS NULL AND invalidated_at IS NULL;    
+
     CREATE TRIGGER trg_activation_attempt_guard
     BEFORE UPDATE OF attempt_count ON method_b_activation_codes
     WHEN NEW.attempt_count <> OLD.attempt_count
@@ -611,3 +615,124 @@ test("audit failure rolls back code consumption, password and account activation
     closeDatabase(fixture);
   }
 });
+
+
+test("invalidated activation code is rejected after a replacement code is issued", async () => {
+  const fixture = createDatabase();
+
+  try {
+    const oldActivation = await seedActivation(fixture.db);
+
+    fixture.db.prepare(`
+      UPDATE method_b_activation_codes
+      SET invalidated_at = ?
+      WHERE activation_code_id = ?
+        AND invalidated_at IS NULL
+        AND consumed_at IS NULL
+    `).bind(NOW, oldActivation.codeId).run();
+
+    const newActivation = await seedActivation(fixture.db, {
+      code: "987654321098",
+      codeId: "22222222-2222-4222-8222-222222222222"
+    });
+
+    await assert.rejects(
+      completeMethodBActivation(
+        activationInput(fixture.db, oldActivation)
+      ),
+      error => error.status === 409
+    );
+
+    const result = await completeMethodBActivation(
+      activationInput(fixture.db, newActivation)
+    );
+
+    assert.equal(result.accountStatus, "ACTIVE");
+    assert.equal(result.accessLevel, "LIMITED");
+
+    const codes = fixture.sqlite.prepare(`
+      SELECT invalidated_at, consumed_at
+      FROM method_b_activation_codes
+      WHERE user_id = ?
+      ORDER BY created_at, activation_code_id
+    `).all(USER_ID);
+
+    assert.equal(codes.length, 2);
+    assert.ok(codes[0].invalidated_at);
+    assert.equal(codes[0].consumed_at, null);
+    assert.ok(codes[1].consumed_at);
+    assert.equal(codes[1].invalidated_at, null);
+  } finally {
+    closeDatabase(fixture);
+  }
+});
+
+test("simultaneous activation requests cannot create duplicate credentials or audits", async () => {
+  const fixture = createDatabase();
+
+  try {
+    const activation = await seedActivation(fixture.db);
+
+    const outcomes = await Promise.allSettled([
+      completeMethodBActivation(
+        activationInput(fixture.db, activation)
+      ),
+      completeMethodBActivation(
+        activationInput(fixture.db, activation)
+      )
+    ]);
+
+    const successful = outcomes.filter(
+      outcome => outcome.status === "fulfilled"
+    );
+
+    const rejected = outcomes.filter(
+      outcome => outcome.status === "rejected"
+    );
+
+    assert.equal(successful.length, 1);
+    assert.equal(rejected.length, 1);
+
+    assert.equal(
+      fixture.sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM user_credentials
+        WHERE user_id = ?
+          AND credential_type = 'PASSWORD'
+          AND revoked_at IS NULL
+      `).get(USER_ID).total,
+      1
+    );
+
+    assert.equal(
+      fixture.sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM auth_events
+        WHERE user_id = ?
+          AND event_type = 'PASSWORD_SETUP'
+      `).get(USER_ID).total,
+      1
+    );
+
+    assert.equal(
+      fixture.sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM audit_logs
+        WHERE entity_id = ?
+          AND action = 'METHOD_B_ACCOUNT_ACTIVATED'
+      `).get(USER_ID).total,
+      1
+    );
+
+    const code = fixture.sqlite.prepare(`
+      SELECT consumed_at
+      FROM method_b_activation_codes
+      WHERE activation_code_id = ?
+    `).get(activation.codeId);
+
+    assert.ok(code.consumed_at);
+  } finally {
+    closeDatabase(fixture);
+  }
+});
+
