@@ -1,3 +1,4 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "juhudmanager-new-core-api",
@@ -11,5 +12,12 @@
   "vars": {
     "APP_ENV": "development",
     "ALLOWED_ORIGIN": "https://suhaimi-masri-ent.github.io"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "juhudmanager-core-db",
+      "database_id": "f7004101-d2c5-430c-a692-464551f309b6"
+    }
+  ]
 }
