@@ -812,3 +812,35 @@ test("Reject registration accepts exactly 1000 characters and rejects non-string
   assert.equal(registration.rejection_reason, validReason);
 });
 
+
+test("Registration details expose the rejection decision and audit fields", async () => {
+  const rejection = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Supporting information could not be verified." }
+  );
+
+  assert.equal(rejection.status, 200);
+
+  const response = await send(
+    `/admin/registrations/${IDS.myMethodA}`,
+    TOKENS.superAdmin
+  );
+
+  assert.equal(response.status, 200);
+
+  const body = await response.json();
+
+  assert.equal(body.registration.registrationStatus, "REJECTED");
+  assert.equal(
+    body.registration.rejectionReason,
+    "Supporting information could not be verified."
+  );
+  assert.equal(
+    body.registration.reviewedBy,
+    IDS.superAdmin
+  );
+  assert.ok(body.registration.reviewedAt);
+});
+
