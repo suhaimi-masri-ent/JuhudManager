@@ -119,6 +119,11 @@ CREATE INDEX IF NOT EXISTS idx_account_link_events_history
   ON account_link_events(link_id, created_at);
 
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_registration_case_owner_reference
+  ON registration_cases(case_id, individual_id);
+
+
+
 -- ============================================================
 -- 3. REGISTRATION CASE - USER ACCOUNT LINKS
 -- ============================================================
