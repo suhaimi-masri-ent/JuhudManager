@@ -192,8 +192,6 @@ try {
       createLegacyCancelledFixture(db);
     }
 
-    // Part 2 continues here.
-
     if (migrationNumber === 33) {
       db.prepare(`
         INSERT INTO user_sessions (
@@ -481,8 +479,6 @@ try {
   assert.equal(cancellationAudit.count, 1);
 
   pass("Eligible normal registration can be cancelled and audited.");
-
-  // Part 3 continues here.
 
   // -------------------------------------------------------
   // Migration 0033: Method A / Method B approval behavior
