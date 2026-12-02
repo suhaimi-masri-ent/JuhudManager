@@ -11,7 +11,8 @@ const calls = {
   recoveryVerify: [],
   recoveryContinue: [],
   activation: [],
-  password: []
+  password: [],
+  methodBActivation: [],  
 };
 
 const serviceErrors = {};
@@ -140,6 +141,23 @@ mock.module("../src/auth/credentials.js", {
       }
       return { passwordSet: true };
     }
+    
+    async completeMethodBActivation(input) {
+      calls.methodBActivation.push(input);
+
+      if (serviceErrors.methodBActivation) {
+        throw serviceErrors.methodBActivation;
+      }
+
+      return {
+        passwordSet: true,
+        userId: "method-b-user",
+        accountStatus: "ACTIVE",
+        registrationStatus: "APPROVED",
+        accessLevel: "LIMITED",
+        nextStep: "LOGIN_LIMITED_ACCESS"
+      };
+    }    
   }
 });
 
@@ -654,6 +672,73 @@ test("password setup delegates valid token", async () => {
   assert.equal(response.status, 200);
   assert.equal((await response.json()).passwordSet, true);
   assert.equal(calls.password.length, 1);
+});
+
+test("Method B activation rejects malformed activation details", async () => {
+  const response = await send(
+    "/auth/method-b/activation/complete",
+    {
+      activationCodeId: "invalid-id",
+      activationCode: "123456",
+      password: "A-Strong-Password-123!"
+    }
+  );
+
+  assert.equal(response.status, 400);
+  assert.equal(calls.methodBActivation.length, 0);
+});
+
+test("Method B activation delegates valid code and password", async () => {
+  const activationCodeId =
+    "123e4567-e89b-42d3-a456-426614174000";
+
+  const response = await send(
+    "/auth/method-b/activation/complete",
+    {
+      activationCodeId,
+      activationCode: "123456789012",
+      password: "A-Strong-Password-123!"
+    }
+  );
+
+  assert.equal(response.status, 200);
+
+  const body = await response.json();
+
+  assert.equal(body.ok, true);
+  assert.equal(body.passwordSet, true);
+  assert.equal(body.accountStatus, "ACTIVE");
+  assert.equal(body.accessLevel, "LIMITED");
+
+  assert.equal(calls.methodBActivation.length, 1);
+  assert.equal(
+    calls.methodBActivation[0].activationCodeId,
+    activationCodeId
+  );
+  assert.equal(
+    calls.methodBActivation[0].activationCode,
+    "123456789012"
+  );
+});
+
+test("Method B activation preserves service errors", async () => {
+  serviceErrors.methodBActivation = makeError(
+    "Activation code is invalid or no longer available.",
+    409
+  );
+
+  const response = await send(
+    "/auth/method-b/activation/complete",
+    {
+      activationCodeId:
+        "123e4567-e89b-42d3-a456-426614174000",
+      activationCode: "123456789012",
+      password: "A-Strong-Password-123!"
+    }
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(calls.methodBActivation.length, 1);
 });
 
 test("service errors preserve their HTTP status", async () => {
