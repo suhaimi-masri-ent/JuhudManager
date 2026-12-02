@@ -1015,6 +1015,7 @@ async function issueMethodBActivationCode({
   return json({
     ok: true,
     userId,
+    activationCodeId,
     activationCode: code,
     issuedAt,
     expiresAt,
