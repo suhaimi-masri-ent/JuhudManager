@@ -690,3 +690,57 @@ test("Super Admin can reject a LEGACY registration globally", async () => {
   assert.equal(registration.reviewed_by, IDS.superAdmin);
   assert.ok(registration.reviewed_at);
 });
+
+
+test("Rejected registration cannot be approved or rejected again", async () => {
+  const firstRejection = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Original rejection decision." }
+  );
+
+  assert.equal(firstRejection.status, 200);
+
+  const original = sqlite.prepare(`
+    SELECT
+      registration_status,
+      rejection_reason,
+      reviewed_by,
+      reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.equal(original.registration_status, "REJECTED");
+  assert.equal(original.rejection_reason, "Original rejection decision.");
+
+  const approveAgain = await send(
+    `/admin/registrations/${IDS.myMethodA}/approve`,
+    TOKENS.superAdmin,
+    "POST"
+  );
+
+  assert.equal(approveAgain.status, 409);
+
+  const rejectAgain = await send(
+    `/admin/registrations/${IDS.myMethodA}/reject`,
+    TOKENS.superAdmin,
+    "POST",
+    { reason: "Attempt to replace the original decision." }
+  );
+
+  assert.equal(rejectAgain.status, 409);
+
+  const unchanged = sqlite.prepare(`
+    SELECT
+      registration_status,
+      rejection_reason,
+      reviewed_by,
+      reviewed_at
+    FROM user_registration_reviews
+    WHERE user_id = ?
+  `).get(IDS.myMethodA);
+
+  assert.deepEqual(unchanged, original);
+});
