@@ -30,6 +30,10 @@ import {
   setInitialPassword
 } from "../auth/credentials.js";
 
+import {
+  completeMethodBActivation
+} from "../auth/method-b-activation.js";
+
 const ALLOWED_DESTINATION_TYPES = ["EMAIL"];
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 
@@ -83,7 +87,12 @@ const RATE_LIMITS = {
     scope: "PASSWORD_SETUP",
     limit: 10,
     windowSeconds: 900
-  }
+  },
+  METHOD_B_ACTIVATION_COMPLETE: {
+    scope: "METHOD_B_ACTIVATION_COMPLETE",
+    limit: 10,
+    windowSeconds: 900
+  }  
 };
 
 function logAuthError(stage, error) {
@@ -800,6 +809,65 @@ export async function handleAuthRequest(request, env, url) {
       return errorResponse(error, "PASSWORD_SETUP_PROCESS");
     }
   }
+
+  // METHOD B ACTIVATION AND INITIAL PASSWORD SETUP
+
+  if (
+    url.pathname === "/auth/method-b/activation/complete" &&
+    request.method === "POST"
+  ) {
+    const limited = await checkRateLimit(
+      request,
+      env,
+      RATE_LIMITS.METHOD_B_ACTIVATION_COMPLETE
+    );
+
+    if (limited) return limited;
+
+    let body;
+
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      return errorResponse(
+        error,
+        "METHOD_B_ACTIVATION_READ_BODY"
+      );
+    }
+
+    if (
+      !body ||
+      typeof body.activationCodeId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.activationCodeId) ||
+      typeof body.activationCode !== "string" ||
+      !/^\d{12}$/.test(body.activationCode) ||
+      typeof body.password !== "string"
+    ) {
+      return json({
+        error: "A valid activation code reference, 12-digit code and password are required."
+      }, 400);
+    }
+
+    try {
+      const result = await completeMethodBActivation({
+        db: env.DB,
+        env,
+        activationCodeId: body.activationCodeId,
+        activationCode: body.activationCode,
+        password: body.password
+      });
+
+      return json({
+        ok: true,
+        ...result
+      });
+    } catch (error) {
+      return errorResponse(
+        error,
+        "METHOD_B_ACTIVATION_COMPLETE"
+      );
+    }
+  }  
 
   return null;
 }
