@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS idempotency_records (
   CONSTRAINT uq_idempotency_scope_operation_key
     UNIQUE (scope_type, scope_id, operation, key_hash),
 
+
   CONSTRAINT chk_idempotency_response
     CHECK (
       (
@@ -186,11 +187,13 @@ CREATE TABLE IF NOT EXISTS idempotency_records (
       OR
       (
         execution_status IN ('COMPLETED', 'FAILED')
+        AND response_status IS NOT NULL
         AND response_status BETWEEN 100 AND 599
         AND response_body_json IS NOT NULL
         AND completed_at IS NOT NULL
       )
     ),
+
 
   CONSTRAINT chk_idempotency_lease
     CHECK (
