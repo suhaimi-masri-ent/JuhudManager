@@ -298,18 +298,20 @@ export async function handleSessionRequest(request, env, url) {
 
       const result = await env.DB.prepare(
         `SELECT
-           session_id,
-           device_name,
-           device_type,
-           created_at,
-           last_activity_at,
-           expires_at
-         FROM user_sessions
-         WHERE user_id = ?1
-           AND revoked_at IS NULL
-           AND expires_at > ?2
-         ORDER BY last_activity_at DESC
-         LIMIT 50`
+          session_id,
+          device_name,
+          device_type,
+          created_at,
+          last_activity_at,
+          expires_at,
+          max_expires_at
+        FROM user_sessions
+        WHERE user_id = ?1
+          AND revoked_at IS NULL
+          AND expires_at > ?2
+          AND max_expires_at > ?2
+        ORDER BY last_activity_at DESC
+        LIMIT 50`
       ).bind(
         session.userId,
         now
@@ -324,6 +326,7 @@ export async function handleSessionRequest(request, env, url) {
         createdAt: item.created_at,
         lastActivityAt: item.last_activity_at,
         expiresAt: item.expires_at,
+        maxExpiresAt: item.max_expires_at,
         isCurrent: item.session_id === session.sessionId
       }));
 
