@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "juhudmanager-new-core-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "APP_ENV": "development",
+    "ALLOWED_ORIGIN": "https://suhaimi-masri-ent.github.io"
+  }
+}

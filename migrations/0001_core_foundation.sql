@@ -1,0 +1,3 @@
+-- JuhudManager New Core
+-- Initial schema will be added after domain model approval.
+-- This migration intentionally creates no production data objects.

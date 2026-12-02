@@ -1,0 +1,16 @@
+{
+  "name": "juhudmanager-new-core",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "JuhudManager New Core",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node --check src/index.js && node --check src/core/errors.js",
+    "build": "wrangler deploy --dry-run --config wrangler.jsonc",
+    "dev": "wrangler dev --config wrangler.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
