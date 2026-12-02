@@ -27,6 +27,8 @@ const IDENTITY_LOOKUP_SQL = `
    AND s.key_version = f.key_version
    AND s.claim_id = f.claim_id
    AND s.fingerprint = f.fingerprint
+   AND s.identity_type = 'LOGIN_EMAIL'
+   AND s.issuer_scope = 'GLOBAL'
   JOIN individual_account_links l
     ON l.individual_id = ic.individual_id
    AND l.link_status = 'ACTIVE'
@@ -42,9 +44,7 @@ const IDENTITY_LOOKUP_SQL = `
     AND ic.claim_status = 'VERIFIED'
     AND f.normalization_version = ?
     AND u.account_status IN ('ACTIVE', 'LIMITED')
-    AND (
-      %FINGERPRINT_CONDITIONS%
-    )
+    AND (%FINGERPRINT_CONDITIONS%)
 `;
 
 function createId() {
@@ -64,6 +64,7 @@ function getTimestamp(value) {
 function validateDependencies({
   db,
   keyRing,
+  tokenHmacSecret,
   baseUrl,
   sendEmail
 }) {
@@ -84,8 +85,19 @@ function validateDependencies({
     throw new TypeError("Identity fingerprint key ring is required.");
   }
 
+  if (
+    typeof tokenHmacSecret !== "string" ||
+    new TextEncoder().encode(tokenHmacSecret).byteLength < 32
+  ) {
+    throw new TypeError(
+      "Password reset HMAC secret must contain at least 32 bytes."
+    );
+  }
+
   if (typeof sendEmail !== "function") {
-    throw new TypeError("Password reset email delivery function is required.");
+    throw new TypeError(
+      "Password reset email delivery function is required."
+    );
   }
 
   let parsedUrl;
@@ -105,7 +117,9 @@ function validateDependencies({
     parsedUrl.protocol !== "https:" &&
     !(isLocalhost && parsedUrl.protocol === "http:")
   ) {
-    throw new TypeError("Password reset base URL must use HTTPS.");
+    throw new TypeError(
+      "Password reset base URL must use HTTPS."
+    );
   }
 
   return parsedUrl;
@@ -152,26 +166,6 @@ async function getOutstandingTokens(db, userId) {
   return result.results ?? [];
 }
 
-function buildRevokeStatements({
-  outstandingTokens,
-  userId,
-  timestamp,
-  reason,
-  requestId
-}) {
-  const statements = [];
-
-  for (const token of outstandingTokens) {
-    statements.push(
-      dbStatementPlaceholder
-    );
-  }
-
-  return statements;
-}
-
-// This helper is kept separate so the database statements remain
-// explicit and auditable at the call site.
 function createRecoveryEventStatement(
   db,
   {
@@ -209,6 +203,7 @@ export async function requestPasswordReset({
   db,
   email,
   keyRing,
+  tokenHmacSecret,
   baseUrl,
   sendEmail,
   requestId = null,
@@ -217,6 +212,7 @@ export async function requestPasswordReset({
   const parsedBaseUrl = validateDependencies({
     db,
     keyRing,
+    tokenHmacSecret,
     baseUrl,
     sendEmail
   });
@@ -252,12 +248,16 @@ export async function requestPasswordReset({
   );
 
   const rawToken = generateResetToken();
+
+  // This secret is dedicated to reset-token digests.
+  // It is never taken from the identity fingerprint key ring.
   const tokenDigest = await digestResetToken(
     rawToken,
-    keyRing[Object.keys(keyRing)[0]]
+    tokenHmacSecret
   );
 
   const resetTokenId = createId();
+
   const expiresAt = new Date(
     new Date(timestamp).getTime() +
     TOKEN_TTL_MINUTES * 60 * 1000
@@ -265,9 +265,7 @@ export async function requestPasswordReset({
 
   const statements = [];
 
-  // Revoke all existing outstanding tokens first.
-  // Expired tokens are included because they remain outstanding
-  // until explicitly revoked.
+  // Revoke previous outstanding tokens, including expired tokens.
   for (const oldToken of outstandingTokens) {
     const revokeReason = "REPLACED_BY_NEW_RESET_REQUEST";
 
@@ -352,7 +350,7 @@ export async function requestPasswordReset({
     })
   );
 
-  // D1 batch executes these database operations atomically.
+  // Token creation and previous-token revocation are atomic.
   await db.batch(statements);
 
   parsedBaseUrl.searchParams.set("token", rawToken);
@@ -377,7 +375,10 @@ export async function requestPasswordReset({
           AND delivery_status = 'PENDING'
           AND consumed_at IS NULL
           AND revoked_at IS NULL
-      `).bind(failureTimestamp, resetTokenId),
+      `).bind(
+        failureTimestamp,
+        resetTokenId
+      ),
 
       db.prepare(`
         INSERT INTO password_recovery_events (
@@ -413,48 +414,16 @@ export async function requestPasswordReset({
     return { ...GENERIC_RESPONSE };
   }
 
-  // A token becomes usable only after the delivery provider accepts it.
-  const deliveryTimestamp = getTimestamp(new Date());
-
-  await db.batch([
-    db.prepare(`
-      UPDATE password_reset_tokens
-      SET delivery_status = 'SENT'
-      WHERE reset_token_id = ?
-        AND delivery_status = 'PENDING'
-        AND consumed_at IS NULL
-        AND revoked_at IS NULL
-    `).bind(resetTokenId),
-
-    db.prepare(`
-      INSERT INTO password_recovery_events (
-        recovery_event_id,
-        user_id,
-        reset_token_id,
-        event_type,
-        actor_type,
-        actor_id,
-        reason,
-        request_id
-      )
-      SELECT ?, ?, ?, 'RESET_TOKEN_ISSUED',
-             'SERVICE', 'password-reset-service',
-             'EMAIL_PROVIDER_ACCEPTED', ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM password_reset_tokens
-        WHERE reset_token_id = ?
-          AND delivery_status = 'SENT'
-          AND revoked_at IS NULL
-      )
-    `).bind(
-      createId(),
-      account.user_id,
-      resetTokenId,
-      requestId,
-      resetTokenId
-    )
-  ]);
+  // Only mark SENT after the delivery provider accepts the request.
+  // Do not add another RESET_TOKEN_ISSUED event here.
+  await db.prepare(`
+    UPDATE password_reset_tokens
+    SET delivery_status = 'SENT'
+    WHERE reset_token_id = ?
+      AND delivery_status = 'PENDING'
+      AND consumed_at IS NULL
+      AND revoked_at IS NULL
+  `).bind(resetTokenId).run();
 
   return { ...GENERIC_RESPONSE };
 }
