@@ -405,3 +405,47 @@ BEFORE DELETE ON case_account_link_events
 BEGIN
   SELECT RAISE(ABORT, 'Case account link events are append-only');
 END;
+
+
+-- ============================================================
+-- 6. ACTIVE LINK STATE PROTECTION
+-- ============================================================
+
+-- A Registration Case cannot leave an eligible status
+-- while an active account link still depends on it.
+-- Release the case account link first.
+
+CREATE TRIGGER IF NOT EXISTS trg_registration_case_account_link_status_guard
+BEFORE UPDATE OF registration_status ON registration_cases
+FOR EACH ROW
+WHEN OLD.registration_status IN ('APPROVED', 'COMPLETED')
+ AND NEW.registration_status NOT IN ('APPROVED', 'COMPLETED')
+ AND EXISTS (
+   SELECT 1
+   FROM case_account_links l
+   WHERE l.case_id = OLD.case_id
+     AND l.link_status = 'ACTIVE'
+ )
+BEGIN
+  SELECT RAISE(ABORT, 'Release active case account links before changing registration status');
+END;
+
+
+-- An Individual with an active account link cannot be
+-- merged or archived until the account link is released.
+
+CREATE TRIGGER IF NOT EXISTS trg_individual_account_link_status_guard
+BEFORE UPDATE OF individual_status ON individuals
+FOR EACH ROW
+WHEN OLD.individual_status = 'ACTIVE'
+ AND NEW.individual_status IN ('MERGED', 'ARCHIVED')
+ AND EXISTS (
+   SELECT 1
+   FROM individual_account_links l
+   WHERE l.individual_id = OLD.individual_id
+     AND l.link_status = 'ACTIVE'
+ )
+BEGIN
+  SELECT RAISE(ABORT, 'Release active account links before merging or archiving Individual');
+END;
+
