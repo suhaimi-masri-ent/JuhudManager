@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Type APPLY-0024-0032 to confirm production migration"
+        description: "Type APPLY-0001-0032 to confirm production migration"
         required: true
         type: choice
         options:
@@ -28,7 +28,7 @@ jobs:
 
     if: >-
       github.ref == 'refs/heads/main' &&
-      inputs.confirmation == 'APPLY-0024-0032'
+      inputs.confirmation == 'APPLY-0001-0032'
 
     defaults:
       run:
