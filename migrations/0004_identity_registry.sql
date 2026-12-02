@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS identity_claims (
     ON UPDATE RESTRICT
     ON DELETE RESTRICT,
 
+  CONSTRAINT uq_identity_claim_reference
+    UNIQUE (claim_id, identity_type, issuer_scope),  
+
   CONSTRAINT chk_reserved_claim_expiry
     CHECK (
       claim_status <> 'RESERVED'
@@ -80,6 +83,9 @@ CREATE TABLE IF NOT EXISTS identity_fingerprints (
   CONSTRAINT uq_fingerprint_id_version
     UNIQUE (fingerprint_id, key_version),
 
+  CONSTRAINT uq_fingerprint_slot_reference
+    UNIQUE (fingerprint_id, key_version, claim_id, fingerprint),  
+
   CONSTRAINT fk_identity_fingerprints_claim
     FOREIGN KEY (claim_id)
     REFERENCES identity_claims(claim_id)
@@ -112,14 +118,19 @@ CREATE TABLE IF NOT EXISTS identity_claim_slots (
     UNIQUE (claim_id, key_version),
 
   CONSTRAINT fk_identity_slots_claim
-    FOREIGN KEY (claim_id)
-    REFERENCES identity_claims(claim_id)
+    FOREIGN KEY (claim_id, identity_type, issuer_scope)
+    REFERENCES identity_claims(claim_id, identity_type, issuer_scope)
     ON UPDATE RESTRICT
     ON DELETE RESTRICT,
 
   CONSTRAINT fk_identity_slots_fingerprint
-    FOREIGN KEY (fingerprint_id, key_version)
-    REFERENCES identity_fingerprints(fingerprint_id, key_version)
+    FOREIGN KEY (fingerprint_id, key_version, claim_id, fingerprint)
+    REFERENCES identity_fingerprints(
+      fingerprint_id,
+      key_version,
+      claim_id,
+      fingerprint
+    )
     ON UPDATE RESTRICT
     ON DELETE RESTRICT
 );
