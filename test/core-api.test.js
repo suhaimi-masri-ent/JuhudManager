@@ -1,3 +1,4 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -12,7 +13,18 @@ import { AppError, assert as ensure } from "../src/core/errors.js";
 
 const env = {
   APP_ENV: "test",
-  ALLOWED_ORIGIN: "https://example.test"
+  ALLOWED_ORIGIN: "https://example.test",
+  DB: {
+    prepare(sql) {
+      assert.equal(sql, "SELECT 1 AS connection_test");
+
+      return {
+        async first() {
+          return { connection_test: 1 };
+        }
+      };
+    }
+  }
 };
 
 test("JSON response has standard security headers", async () => {
@@ -128,6 +140,7 @@ test("GET /health remains operational", async () => {
   assert.equal(response.status, 200);
   assert.equal(body.status, "ok");
   assert.equal(body.environment, "test");
+  assert.equal(body.database, "connected");
   assert.ok(response.headers.get("X-Request-Id"));
 });
 
