@@ -67,9 +67,18 @@ CREATE TABLE IF NOT EXISTS case_identity_claims (
 
   CONSTRAINT chk_case_identity_link_release
     CHECK (
-      (link_status = 'ACTIVE' AND released_at IS NULL)
+      (
+        link_status = 'ACTIVE'
+        AND released_at IS NULL
+        AND release_reason IS NULL
+      )
       OR
-      (link_status IN ('RELEASED', 'SUPERSEDED') AND released_at IS NOT NULL)
+      (
+        link_status IN ('RELEASED', 'SUPERSEDED')
+        AND released_at IS NOT NULL
+        AND release_reason IS NOT NULL
+        AND length(trim(release_reason)) > 0
+      )
     )
 );
 
@@ -176,6 +185,17 @@ WHEN
   OR NEW.link_purpose <> OLD.link_purpose
 BEGIN
   SELECT RAISE(ABORT, 'Case identity link reference is immutable');
+END;
+
+-- Released and superseded links are terminal.
+-- A new relationship must create a new link record.
+
+CREATE TRIGGER IF NOT EXISTS trg_case_identity_link_terminal
+BEFORE UPDATE ON case_identity_claims
+FOR EACH ROW
+WHEN OLD.link_status IN ('RELEASED', 'SUPERSEDED')
+BEGIN
+  SELECT RAISE(ABORT, 'Released or superseded links cannot be modified');
 END;
 
 -- Historical records cannot be deleted.
