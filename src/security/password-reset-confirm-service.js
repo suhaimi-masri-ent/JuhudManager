@@ -31,34 +31,8 @@ function validateDependencies({ db, tokenHmacSecret }) {
   }
 }
 
-function getChanges(result) {
-  return result?.meta?.changes ?? result?.changes ?? 0;
-}
-
-export async function confirmPasswordReset({
-  db,
-  token,
-  newPassword,
-  tokenHmacSecret,
-  requestId = null
-}) {
-  validateDependencies({ db, tokenHmacSecret });
-
-  // Reject malformed tokens before performing expensive password hashing.
-  if (!isValidResetTokenFormat(token)) {
-    return { success: false };
-  }
-
-  const timestamp = getTimestamp();
-
-  const tokenDigest = await digestResetToken(
-    token,
-    tokenHmacSecret
-  );
-
-  // Preliminary lookup only. The actual consumption is conditional
-  // and atomic inside the D1 batch below.
-  const resetRecord = await db.prepare(`
+async function findEligibleToken(db, tokenDigest, timestamp) {
+  return db.prepare(`
     SELECT
       t.reset_token_id,
       t.user_id,
@@ -82,12 +56,121 @@ export async function confirmPasswordReset({
     timestamp,
     timestamp
   ).first();
+}
+
+function createTokenConsumptionGuard(
+  db,
+  {
+    userId,
+    resetTokenId,
+    requestId,
+    timestamp
+  }
+) {
+  return db.prepare(`
+    INSERT INTO password_recovery_events (
+      recovery_event_id,
+      user_id,
+      reset_token_id,
+      event_type,
+      actor_type,
+      actor_id,
+      reason,
+      request_id,
+      event_data_json,
+      occurred_at
+    )
+    SELECT
+      ?, ?, ?,
+      CASE
+        WHEN changes() = 1 THEN 'RESET_TOKEN_CONSUMED'
+        ELSE 'INVALID'
+      END,
+      'SERVICE',
+      'password-reset-confirm-service',
+      'PASSWORD_RESET_CONFIRMED',
+      ?, ?, ?
+  `).bind(
+    createId(),
+    userId,
+    resetTokenId,
+    requestId,
+    JSON.stringify({ consumed: true }),
+    timestamp
+  );
+}
+
+function createCredentialUpdateGuard(
+  db,
+  {
+    userId,
+    requestId,
+    newVersion,
+    timestamp
+  }
+) {
+  return db.prepare(`
+    INSERT INTO user_auth_events (
+      auth_event_id,
+      user_id,
+      event_type,
+      actor_type,
+      actor_id,
+      reason,
+      request_id,
+      event_data_json,
+      occurred_at
+    )
+    SELECT
+      ?, ?,
+      CASE
+        WHEN changes() = 1 THEN 'PASSWORD_CHANGED'
+        ELSE 'INVALID'
+      END,
+      'SERVICE',
+      'password-reset-confirm-service',
+      'PASSWORD_RESET',
+      ?, ?, ?
+  `).bind(
+    createId(),
+    userId,
+    requestId,
+    JSON.stringify({ credentialVersion: newVersion }),
+    timestamp
+  );
+}
+
+export async function confirmPasswordReset({
+  db,
+  token,
+  newPassword,
+  tokenHmacSecret,
+  requestId = null
+}) {
+  validateDependencies({ db, tokenHmacSecret });
+
+  if (!isValidResetTokenFormat(token)) {
+    return { success: false };
+  }
+
+  const timestamp = getTimestamp();
+
+  const tokenDigest = await digestResetToken(
+    token,
+    tokenHmacSecret
+  );
+
+  const resetRecord = await findEligibleToken(
+    db,
+    tokenDigest,
+    timestamp
+  );
 
   if (!resetRecord) {
     return { success: false };
   }
 
-  // Reuse the established Argon2id implementation and password policy.
+  // Use the established Argon2id implementation and password policy.
   const password = await hashPassword(newPassword);
 
   const resetTokenId = resetRecord.reset_token_id;
@@ -97,7 +180,7 @@ export async function confirmPasswordReset({
 
   const statements = [];
 
-  // 1. Consume the token exactly once.
+  // 1. Consume the token conditionally and exactly once.
   statements.push(
     db.prepare(`
       UPDATE password_reset_tokens
@@ -128,7 +211,17 @@ export async function confirmPasswordReset({
     )
   );
 
-  // 2. Update the password and increment credential_version once.
+  // 2. Force rollback if token consumption changed zero or multiple rows.
+  statements.push(
+    createTokenConsumptionGuard(db, {
+      userId,
+      resetTokenId,
+      requestId,
+      timestamp
+    })
+  );
+
+  // 3. Update the password and increment credential_version once.
   statements.push(
     db.prepare(`
       UPDATE user_credentials
@@ -166,7 +259,17 @@ export async function confirmPasswordReset({
     )
   );
 
-  // 3. Revoke every session that has not already been revoked.
+  // 4. Force rollback if the credential update did not affect exactly one row.
+  statements.push(
+    createCredentialUpdateGuard(db, {
+      userId,
+      requestId,
+      newVersion,
+      timestamp
+    })
+  );
+
+  // 5. Revoke every session that is still active.
   statements.push(
     db.prepare(`
       UPDATE user_sessions
@@ -187,127 +290,7 @@ export async function confirmPasswordReset({
     )
   );
 
-  // 4. Record token consumption.
-  statements.push(
-    db.prepare(`
-      INSERT INTO password_recovery_events (
-        recovery_event_id,
-        user_id,
-        reset_token_id,
-        event_type,
-        actor_type,
-        actor_id,
-        reason,
-        request_id,
-        event_data_json,
-        occurred_at
-      )
-      SELECT
-        ?, ?, ?, 'RESET_TOKEN_CONSUMED',
-        'SERVICE', 'password-reset-confirm-service',
-        'PASSWORD_RESET_CONFIRMED',
-        ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM password_reset_tokens t
-        JOIN user_credentials c
-          ON c.user_id = t.user_id
-        WHERE t.reset_token_id = ?
-          AND t.consumed_at = ?
-          AND c.credential_version = ?
-      )
-    `).bind(
-      createId(),
-      userId,
-      resetTokenId,
-      requestId,
-      JSON.stringify({ credentialVersion: newVersion }),
-      timestamp,
-      resetTokenId,
-      timestamp,
-      newVersion
-    )
-  );
-
-  // 5. Record successful password recovery.
-  statements.push(
-    db.prepare(`
-      INSERT INTO password_recovery_events (
-        recovery_event_id,
-        user_id,
-        reset_token_id,
-        event_type,
-        actor_type,
-        actor_id,
-        reason,
-        request_id,
-        event_data_json,
-        occurred_at
-      )
-      SELECT
-        ?, ?, ?, 'PASSWORD_RESET_COMPLETED',
-        'SERVICE', 'password-reset-confirm-service',
-        'PASSWORD_RESET_CONFIRMED',
-        ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM password_reset_tokens t
-        JOIN user_credentials c
-          ON c.user_id = t.user_id
-        WHERE t.reset_token_id = ?
-          AND t.consumed_at = ?
-          AND c.credential_version = ?
-      )
-    `).bind(
-      createId(),
-      userId,
-      resetTokenId,
-      requestId,
-      JSON.stringify({ credentialVersion: newVersion }),
-      timestamp,
-      resetTokenId,
-      timestamp,
-      newVersion
-    )
-  );
-
-  // 6. Record the password change in the authentication audit trail.
-  statements.push(
-    db.prepare(`
-      INSERT INTO user_auth_events (
-        auth_event_id,
-        user_id,
-        event_type,
-        actor_type,
-        actor_id,
-        reason,
-        request_id,
-        event_data_json,
-        occurred_at
-      )
-      SELECT
-        ?, ?, 'PASSWORD_CHANGED',
-        'SERVICE', 'password-reset-confirm-service',
-        'PASSWORD_RESET',
-        ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_credentials c
-        WHERE c.user_id = ?
-          AND c.credential_version = ?
-      )
-    `).bind(
-      createId(),
-      userId,
-      requestId,
-      JSON.stringify({ credentialVersion: newVersion }),
-      timestamp,
-      userId,
-      newVersion
-    )
-  );
-
-  // 7. Record session revocation when sessions were affected.
+  // 6. Record session revocation only if at least one session was affected.
   statements.push(
     db.prepare(`
       INSERT INTO user_auth_events (
@@ -323,40 +306,90 @@ export async function confirmPasswordReset({
       )
       SELECT
         ?, ?, 'SESSION_REVOKED',
-        'SERVICE', 'password-reset-confirm-service',
+        'SERVICE',
+        'password-reset-confirm-service',
         'PASSWORD_RESET',
         ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_sessions
-        WHERE user_id = ?
-          AND revoked_at = ?
-          AND revocation_reason = 'PASSWORD_RESET'
-      )
+      WHERE changes() > 0
     `).bind(
       createId(),
       userId,
       requestId,
       JSON.stringify({ reason: "PASSWORD_RESET" }),
-      timestamp,
-      userId,
       timestamp
     )
   );
 
-  // Cloudflare D1 batch executes these statements transactionally.
-  const results = await db.batch(statements);
+  // 7. Record completion. An unexpected missing prerequisite aborts the batch.
+  statements.push(
+    db.prepare(`
+      INSERT INTO password_recovery_events (
+        recovery_event_id,
+        user_id,
+        reset_token_id,
+        event_type,
+        actor_type,
+        actor_id,
+        reason,
+        request_id,
+        event_data_json,
+        occurred_at
+      )
+      SELECT
+        ?, ?, ?,
+        CASE
+          WHEN EXISTS (
+            SELECT 1
+            FROM password_reset_tokens t
+            JOIN user_credentials c
+              ON c.user_id = t.user_id
+            WHERE t.reset_token_id = ?
+              AND t.consumed_at = ?
+              AND c.credential_version = ?
+          )
+          THEN 'PASSWORD_RESET_COMPLETED'
+          ELSE 'INVALID'
+        END,
+        'SERVICE',
+        'password-reset-confirm-service',
+        'PASSWORD_RESET_CONFIRMED',
+        ?, ?, ?
+    `).bind(
+      createId(),
+      userId,
+      resetTokenId,
+      resetTokenId,
+      timestamp,
+      newVersion,
+      requestId,
+      JSON.stringify({ credentialVersion: newVersion }),
+      timestamp
+    )
+  );
 
-  // A concurrent request may have consumed the token first.
-  if (getChanges(results[0]) !== 1) {
-    return { success: false };
+  try {
+    await db.batch(statements);
+    return { success: true };
+  } catch (error) {
+    // A concurrent request may have consumed the token first.
+    // Return an ordinary failure only if the token is now ineligible.
+    let stillEligible;
+
+    try {
+      stillEligible = await findEligibleToken(
+        db,
+        tokenDigest,
+        getTimestamp()
+      );
+    } catch {
+      throw error;
+    }
+
+    if (!stillEligible) {
+      return { success: false };
+    }
+
+    // Preserve genuine database or unexpected integrity errors.
+    throw error;
   }
-
-  // These conditions should hold whenever token consumption succeeds.
-  // Treat unexpected results as an internal failure.
-  if (getChanges(results[1]) !== 1) {
-    throw new Error("Password credential update did not complete.");
-  }
-
-  return { success: true };
 }
