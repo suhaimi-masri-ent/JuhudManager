@@ -3,7 +3,6 @@
 
 CREATE TABLE IF NOT EXISTS admin_role_assignments (
   assignment_id TEXT PRIMARY KEY NOT NULL,
-
   user_id TEXT NOT NULL,
 
   role_code TEXT NOT NULL
@@ -19,10 +18,8 @@ CREATE TABLE IF NOT EXISTS admin_role_assignments (
 
   granted_by TEXT NOT NULL,
   granted_at TEXT NOT NULL,
-
   revoked_by TEXT,
   revoked_at TEXT,
-
   reason TEXT,
 
   FOREIGN KEY (user_id)
@@ -40,6 +37,8 @@ CREATE TABLE IF NOT EXISTS admin_role_assignments (
     (
       role_code = 'ADMIN'
       AND scope_type = 'COUNTRY'
+      AND country_code IS NOT NULL
+      AND length(country_code) = 2
       AND country_code GLOB '[A-Z][A-Z]'
     )
   ),
@@ -79,9 +78,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_admin_roles_active_assignment
   )
   WHERE assignment_status = 'ACTIVE';
 
-
--- Assignment identity and original grant details cannot be changed.
-
 CREATE TRIGGER IF NOT EXISTS trg_admin_roles_identity_immutable
 BEFORE UPDATE OF
   assignment_id,
@@ -105,10 +101,6 @@ WHEN NEW.assignment_id <> OLD.assignment_id
 BEGIN
   SELECT RAISE(ABORT, 'Admin role assignment identity is immutable');
 END;
-
-
--- An active assignment may only be revoked.
--- A revoked assignment can never be reactivated.
 
 CREATE TRIGGER IF NOT EXISTS trg_admin_roles_valid_transition
 BEFORE UPDATE OF assignment_status ON admin_role_assignments
@@ -136,10 +128,6 @@ BEGIN
   SELECT RAISE(ABORT, 'Admin role assignment history cannot be deleted');
 END;
 
-
--- One-time initial owner bootstrap state.
--- The singleton row is created as AVAILABLE by this migration.
-
 CREATE TABLE IF NOT EXISTS super_admin_bootstrap_state (
   singleton_id INTEGER PRIMARY KEY NOT NULL
     CHECK (singleton_id = 1),
@@ -148,9 +136,7 @@ CREATE TABLE IF NOT EXISTS super_admin_bootstrap_state (
     CHECK (bootstrap_status IN ('AVAILABLE', 'COMPLETED')),
 
   bootstrap_user_id TEXT,
-
   attempt_id TEXT,
-
   completed_at TEXT,
 
   CHECK (
@@ -175,7 +161,6 @@ INSERT OR IGNORE INTO super_admin_bootstrap_state (
   bootstrap_status
 )
 VALUES (1, 'AVAILABLE');
-
 
 CREATE TRIGGER IF NOT EXISTS trg_super_admin_bootstrap_terminal
 BEFORE UPDATE ON super_admin_bootstrap_state
