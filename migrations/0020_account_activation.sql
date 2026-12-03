@@ -116,16 +116,6 @@ CREATE TABLE IF NOT EXISTS account_activation_receipts (
   case_id TEXT NOT NULL UNIQUE,
   individual_id TEXT NOT NULL,
   claim_id TEXT NOT NULL,
-
-  password_hash TEXT NOT NULL
-    CHECK (length(password_hash) BETWEEN 20 AND 1024),
-
-  hash_algorithm TEXT NOT NULL
-    CHECK (hash_algorithm IN ('ARGON2ID')),
-
-  hash_parameters_json TEXT NOT NULL
-    CHECK (json_valid(hash_parameters_json)),
-
   actor_id TEXT NOT NULL,
   request_id TEXT,
 
@@ -176,7 +166,7 @@ WHEN NOT EXISTS (
     AND t.consumed_at = NEW.created_at
     AND t.delivery_status = 'SENT'
     AND t.revoked_at IS NULL
-    AND t.attempt_count BETWEEN 1 AND 5
+    AND t.attempt_count BETWEEN 0 AND 5
     AND t.expires_at > NEW.created_at
     AND c.registration_status = 'APPROVED'
     AND p.workflow_stage = 'APPROVED'
