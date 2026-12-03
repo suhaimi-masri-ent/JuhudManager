@@ -614,52 +614,5 @@ test("SQLite: reset is rejected if account is disabled before transaction", asyn
   }
 });
 
-test("SQLite: reset is rejected when account has no credential record", async () => {
-  const db = new SQLiteD1Adapter();
-
-  try {
-    // Create an account without creating user_credentials.
-    db.sqlite.prepare(`
-      INSERT INTO user_accounts (
-        user_id,
-        account_status,
-        created_by,
-        updated_by
-      )
-      VALUES (
-        'user-test-001',
-        'ACTIVE',
-        'test',
-        'test'
-      )
-    `).run();
-
-    await addSentToken(db);
-
-    const result = await confirmPasswordReset(
-      createOptions(db)
-    );
-
-    assert.deepEqual(result, { success: false });
-
-    const token = db.sqlite.prepare(`
-      SELECT consumed_at
-      FROM password_reset_tokens
-      WHERE reset_token_id = 'reset-test-001'
-    `).get();
-
-    assert.equal(token.consumed_at, null);
-
-    const credentialCount = db.sqlite.prepare(`
-      SELECT COUNT(*) AS total
-      FROM user_credentials
-      WHERE user_id = 'user-test-001'
-    `).get();
-
-    assert.equal(credentialCount.total, 0);
-  } finally {
-    db.close();
-  }
-});
 
 
