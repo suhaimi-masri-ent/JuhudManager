@@ -295,3 +295,65 @@ test("confirmation route rejects unsupported HTTP methods", async () => {
   assert.equal(response.status, 405);
   assert.equal(response.headers.get("Allow"), "POST");
 });
+
+
+test("confirmation fails closed when D1 is unavailable", async () => {
+  let batchCalled = false;
+
+  const unavailableDb = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return { sql, values };
+        }
+      };
+    },
+
+    async batch() {
+      batchCalled = true;
+      throw new Error("D1 unavailable");
+    }
+  };
+
+  const testEnv = {
+    ...env,
+    DB: unavailableDb,
+    PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET: "R".repeat(32)
+  };
+
+  const token = "A".repeat(43);
+  const newPassword = "NewSecurePassword2026!";
+
+  const response = await worker.fetch(
+    jsonRequest(
+      confirmationEndpoint,
+      { token, newPassword },
+      { "CF-Connecting-IP": "203.0.113.20" }
+    ),
+    testEnv
+  );
+
+  const body = await response.json();
+
+  assert.equal(batchCalled, true);
+  assert.equal(response.status, 500);
+  assert.equal(
+    body.error.code,
+    "INTERNAL_SERVER_ERROR"
+  );
+  assert.equal(
+    body.error.message,
+    "Internal server error."
+  );
+
+  assert.equal(
+    JSON.stringify(body).includes(token),
+    false
+  );
+
+  assert.equal(
+    JSON.stringify(body).includes(newPassword),
+    false
+  );
+});
+
