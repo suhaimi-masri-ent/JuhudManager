@@ -4,6 +4,7 @@ import { createRouter } from "./core/router.js";
 import { registerPasswordResetRoutes } from "./routes/password-reset-routes.js";
 import { registerAuthRoutes } from "./routes/auth-routes.js";
 import { registerAdminAuthorizationRoutes } from "./routes/admin-authorization-routes.js";
+import { registerAdminRoleManagementRoutes } from "./routes/admin-role-management-routes.js";
 
 const router = createRouter();
 
@@ -31,6 +32,7 @@ router.add("GET", "/health", async ({ env }) => {
 registerPasswordResetRoutes(router);
 registerAuthRoutes(router);
 registerAdminAuthorizationRoutes(router);
+registerAdminRoleManagementRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
