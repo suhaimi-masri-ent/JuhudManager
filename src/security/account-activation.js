@@ -687,6 +687,47 @@ const tokenMatch =
     );
   }
 
+  if (activation.token_digest !== digest) {
+    const failedAt = iso(now);
+
+    await db.prepare(`
+      UPDATE account_activation_tokens
+      SET
+        attempt_count = attempt_count + 1,
+        revoked_at = CASE
+          WHEN attempt_count + 1 >= ?
+          THEN ?
+          ELSE revoked_at
+        END,
+        revocation_reason = CASE
+          WHEN attempt_count + 1 >= ?
+          THEN 'MAX_ATTEMPTS_EXCEEDED'
+          ELSE revocation_reason
+        END
+      WHERE token_id = ?
+        AND token_digest = ?
+        AND delivery_status = 'SENT'
+        AND consumed_at IS NULL
+        AND revoked_at IS NULL
+        AND expires_at > ?
+        AND attempt_count < ?
+    `).bind(
+      MAX_TOKEN_ATTEMPTS,
+      failedAt,
+      MAX_TOKEN_ATTEMPTS,
+      tokenId,
+      activation.token_digest,
+      failedAt,
+      MAX_TOKEN_ATTEMPTS
+    ).run();
+
+    throw new AppError(
+      "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID",
+      "Pautan aktivasi tidak sah atau telah tamat tempoh.",
+      400
+    );
+  }  
+
   const password = await hashPassword(newPassword);
 
   const userId = id();
