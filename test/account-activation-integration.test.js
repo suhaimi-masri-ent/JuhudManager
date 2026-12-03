@@ -795,6 +795,149 @@ test("Applicant can request a new activation link after email delivery failure",
   }
 });
 
+
+test("More than three activation requests for the same email are rate limited", async () => {
+  const fixture = await createFixture();
+
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: EMAIL,
+        clientIp: `192.0.2.${60 + attempt}`,
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        now: new Date(NOW.getTime() + attempt * 60 * 1000),
+        sendEmail: async () => {}
+      });
+
+      assert.equal(result.success, true);
+    }
+
+    await assert.rejects(
+      () => requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: EMAIL,
+        clientIp: "192.0.2.70",
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        now: new Date(NOW.getTime() + 3 * 60 * 1000),
+        sendEmail: async () => {}
+      }),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_RATE_LIMITED"
+    );
+
+    const rate = fixture.sqlite.prepare(`
+      SELECT request_count
+      FROM account_activation_rate_limits
+      WHERE scope_type = 'EMAIL'
+    `).get();
+
+    assert.equal(rate.request_count, 4);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("More than ten activation requests from the same IP are rate limited", async () => {
+  const fixture = await createFixture();
+
+  try {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const result = await requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: `different-${attempt}@example.test`,
+        clientIp: "192.0.2.80",
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        now: NOW,
+        sendEmail: async () => {
+          assert.fail("No email should be sent for an unverified address.");
+        }
+      });
+
+      assert.equal(result.success, true);
+    }
+
+    await assert.rejects(
+      () => requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: "another-address@example.test",
+        clientIp: "192.0.2.80",
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        now: NOW,
+        sendEmail: async () => {}
+      }),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_RATE_LIMITED"
+    );
+
+    const rate = fixture.sqlite.prepare(`
+      SELECT request_count
+      FROM account_activation_rate_limits
+      WHERE scope_type = 'REQUEST_IP'
+    `).get();
+
+    assert.equal(rate.request_count, 11);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("More than twenty activation confirmation attempts from the same IP are rate limited", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+    const [tokenId, actualSecret] = token.split(".");
+
+    const wrongSecret =
+      actualSecret[0] === "a" ? "b" : "a";
+
+    const wrongToken =
+      `${tokenId}.${wrongSecret.repeat(64)}`;
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await assert.rejects(
+        () => confirm(fixture, wrongToken),
+        error =>
+          error.code === "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID"
+      );
+    }
+
+    await assert.rejects(
+      () => confirm(fixture, wrongToken),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_RATE_LIMITED"
+    );
+
+    const rate = fixture.sqlite.prepare(`
+      SELECT request_count
+      FROM account_activation_rate_limits
+      WHERE scope_type = 'CONFIRMATION_IP'
+    `).get();
+
+    assert.equal(rate.request_count, 21);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+
 test("An incorrect email does not issue an activation token", async () => {
   const fixture = await createFixture();
 
