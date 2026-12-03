@@ -415,6 +415,50 @@ test("SQLite: expired token is rejected", async () => {
   }
 });
 
+test("SQLite: future-issued token is rejected", async () => {
+  const db = new SQLiteD1Adapter();
+
+  try {
+    addAccount(db);
+    await addSentToken(db, {
+      issuedAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 20 * 60_000
+    });
+    addActiveSession(db);
+
+    const result = await confirmPasswordReset(
+      createOptions(db)
+    );
+
+    assert.deepEqual(result, { success: false });
+
+    const credential = db.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = 'user-test-001'
+    `).get();
+
+    const token = db.sqlite.prepare(`
+      SELECT consumed_at, revoked_at
+      FROM password_reset_tokens
+      WHERE reset_token_id = 'reset-test-001'
+    `).get();
+
+    const session = db.sqlite.prepare(`
+      SELECT revoked_at
+      FROM user_sessions
+      WHERE session_id = 'session-test-001'
+    `).get();
+
+    assert.equal(credential.credential_version, 1);
+    assert.equal(token.consumed_at, null);
+    assert.equal(token.revoked_at, null);
+    assert.equal(session.revoked_at, null);
+  } finally {
+    db.close();
+  }
+});
+
 test("SQLite: DISABLED account cannot reset password", async () => {
   const db = new SQLiteD1Adapter();
 
