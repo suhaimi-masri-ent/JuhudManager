@@ -749,8 +749,7 @@ const tokenMatch =
     db.prepare(`
       UPDATE account_activation_tokens
       SET
-        consumed_at = ?,
-        attempt_count = attempt_count + 1
+        consumed_at = ?
       WHERE token_id = ?
         AND token_digest = ?
         AND delivery_status = 'SENT'
