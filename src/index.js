@@ -11,6 +11,10 @@ import {
 import {
   registerRegistrationReviewRoutes
 } from "./routes/registration-review-routes.js";
+import {
+  registerRegistrationEmailOtpRoutes
+} from "./routes/registration-email-otp-routes.js";
+
 
 const router = createRouter();
 
@@ -41,6 +45,7 @@ registerAdminAuthorizationRoutes(router);
 registerAdminRoleManagementRoutes(router);
 registerRegistrationIdentityVerificationRoutes(router);
 registerRegistrationReviewRoutes(router);
+registerRegistrationEmailOtpRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
