@@ -266,6 +266,24 @@ test("confirmation rejects password exceeding 1024 UTF-8 bytes", async () => {
   );
 });
 
+test("confirmation rejects requests without Cloudflare client IP", async () => {
+  const response = await worker.fetch(
+    jsonRequest(confirmationEndpoint, {
+      token: "A".repeat(43),
+      newPassword: "NewSecurePassword2026!"
+    }),
+    env
+  );
+
+  const body = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(
+    body.error.code,
+    "TRUSTED_CLIENT_IP_UNAVAILABLE"
+  );
+});
+
 test("confirmation route rejects unsupported HTTP methods", async () => {
   const response = await worker.fetch(
     new Request(confirmationEndpoint, {
