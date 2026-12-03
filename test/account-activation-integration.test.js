@@ -311,7 +311,10 @@ async function issueActivationLink(fixture) {
   const activationUrl = new URL(sentEmail.activationUrl);
   const token = activationUrl.searchParams.get("token");
 
-  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.match(
+    token,
+    /^[0-9a-f-]{36}\.[a-f0-9]{64}$/i
+  );
 
   const stored = fixture.sqlite.prepare(`
     SELECT delivery_status, attempt_count, token_digest
