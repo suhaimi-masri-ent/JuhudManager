@@ -439,6 +439,50 @@ test("Eligible applicant can activate an account and set their own password", as
   }
 });
 
+test("Five incorrect token secrets revoke the activation token", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+    const [tokenId, actualSecret] = token.split(".");
+
+    const wrongSecret =
+      actualSecret[0] === "a" ? "b" : "a";
+
+    const wrongToken =
+      `${tokenId}.${wrongSecret.repeat(64)}`;
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await assert.rejects(
+        () => confirm(fixture, wrongToken),
+        error =>
+          error.code === "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID"
+      );
+    }
+
+    const tokenState = fixture.sqlite.prepare(`
+      SELECT attempt_count, revoked_at, revocation_reason
+      FROM account_activation_tokens
+      WHERE token_id = ?
+    `).get(tokenId);
+
+    assert.equal(tokenState.attempt_count, 5);
+    assert.ok(tokenState.revoked_at);
+    assert.equal(
+      tokenState.revocation_reason,
+      "MAX_ATTEMPTS_EXCEEDED"
+    );
+
+    await assert.rejects(
+      () => confirm(fixture, token),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID"
+    );
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 test("An activation token cannot be used twice", async () => {
   const fixture = await createFixture();
 
