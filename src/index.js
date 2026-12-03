@@ -8,6 +8,9 @@ import { registerAdminRoleManagementRoutes } from "./routes/admin-role-managemen
 import {
   registerRegistrationIdentityVerificationRoutes
 } from "./routes/registration-identity-verification-routes.js";
+import {
+  registerRegistrationReviewRoutes
+} from "./routes/registration-review-routes.js";
 
 const router = createRouter();
 
@@ -37,6 +40,7 @@ registerAuthRoutes(router);
 registerAdminAuthorizationRoutes(router);
 registerAdminRoleManagementRoutes(router);
 registerRegistrationIdentityVerificationRoutes(router);
+registerRegistrationReviewRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
