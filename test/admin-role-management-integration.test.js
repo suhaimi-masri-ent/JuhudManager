@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
 
 const SECRET = "integration-session-secret-at-least-32-bytes";
-const NOW = "2026-12-03T12:00:00.000Z";
+const NOW = "2099-01-01T12:00:00.000Z";
 
 const migrations = [
   "0002_core_entities.sql",
