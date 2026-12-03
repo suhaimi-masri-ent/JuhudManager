@@ -3,6 +3,7 @@ import { jsonResponse } from "./core/http.js";
 import { createRouter } from "./core/router.js";
 import { registerPasswordResetRoutes } from "./routes/password-reset-routes.js";
 import { registerAuthRoutes } from "./routes/auth-routes.js";
+import { registerAdminAuthorizationRoutes } from "./routes/admin-authorization-routes.js";
 
 const router = createRouter();
 
@@ -29,6 +30,7 @@ router.add("GET", "/health", async ({ env }) => {
 // Keep existing Password Reset routes; Login/Session is additive.
 registerPasswordResetRoutes(router);
 registerAuthRoutes(router);
+registerAdminAuthorizationRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
