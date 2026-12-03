@@ -523,3 +523,46 @@ test("SQLite: stale token is rejected after credential version changes", async (
   }
 });
 
+
+test("SQLite: concurrent reset requests allow only one success", async () => {
+  const db = new SQLiteD1Adapter();
+
+  try {
+    addAccount(db);
+    await addSentToken(db);
+
+    const results = await Promise.all([
+      confirmPasswordReset(createOptions(db)),
+      confirmPasswordReset(createOptions(db))
+    ]);
+
+    assert.equal(
+      results.filter(result => result.success).length,
+      1
+    );
+
+    assert.equal(
+      results.filter(result => !result.success).length,
+      1
+    );
+
+    const credential = db.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = 'user-test-001'
+    `).get();
+
+    assert.equal(credential.credential_version, 2);
+
+    const token = db.sqlite.prepare(`
+      SELECT consumed_at
+      FROM password_reset_tokens
+      WHERE reset_token_id = 'reset-test-001'
+    `).get();
+
+    assert.ok(token.consumed_at);
+  } finally {
+    db.close();
+  }
+});
+
