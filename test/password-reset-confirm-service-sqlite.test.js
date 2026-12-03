@@ -490,11 +490,11 @@ test("SQLite: DISABLED account cannot reset password", async () => {
   }
 });
 
-test("SQLite: PENDING account cannot reset password", async () => {
+test("SQLite: PENDING_ACTIVATION account cannot reset password", async () => {
   const db = new SQLiteD1Adapter();
 
   try {
-    addAccount(db, "PENDING");
+    addAccount(db, "PENDING_ACTIVATION");
     await addSentToken(db);
     addActiveSession(db);
 
