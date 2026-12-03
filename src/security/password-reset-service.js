@@ -382,8 +382,25 @@ export async function requestPasswordReset({
   );
 
   // Token creation and previous-token revocation are atomic.
-  await db.batch(statements);
+  // A concurrent request may win the one-outstanding-token race.
+  // Treat only that specific uniqueness conflict as a generic response.
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    const message = error instanceof Error
+      ? error.message
+      : String(error);
 
+    if (
+      /UNIQUE constraint failed:\s*password_reset_tokens\.user_id(?:\s|$|:)/i
+        .test(message)
+    ) {
+      return { ...GENERIC_RESPONSE };
+    }
+
+    throw error;
+  }
+  
   parsedBaseUrl.searchParams.set("token", rawToken);
 
   try {
