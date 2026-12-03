@@ -483,6 +483,114 @@ test("Five incorrect token secrets revoke the activation token", async () => {
   }
 });
 
+test("An expired activation token cannot activate an account", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+    const expiredAt = new Date(
+      NOW.getTime() + 30 * 60 * 1000 + 1
+    );
+
+    await assert.rejects(
+      () => confirm(fixture, token, expiredAt),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID"
+    );
+
+    const accounts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_accounts
+    `).get();
+
+    const tokenState = fixture.sqlite.prepare(`
+      SELECT consumed_at, attempt_count
+      FROM account_activation_tokens
+    `).get();
+
+    assert.equal(accounts.total, 0);
+    assert.equal(tokenState.consumed_at, null);
+    assert.equal(tokenState.attempt_count, 0);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("An activation link cannot be resent before 60 seconds", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await issueActivationLink(fixture);
+
+    const tooEarly = new Date(
+      NOW.getTime() + 59 * 1000
+    );
+
+    await assert.rejects(
+      () => issueActivationLink(fixture, tooEarly),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_RESEND_TOO_SOON"
+    );
+
+    const tokens = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_activation_tokens
+    `).get();
+
+    assert.equal(tokens.total, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("A new activation link replaces the previous link after 60 seconds", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const oldToken = await issueActivationLink(fixture);
+
+    const resendAt = new Date(
+      NOW.getTime() + 60 * 1000
+    );
+
+    const newToken = await issueActivationLink(
+      fixture,
+      resendAt
+    );
+
+    assert.notEqual(newToken, oldToken);
+
+    await assert.rejects(
+      () => confirm(fixture, oldToken, resendAt),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_TOKEN_NOT_VALID"
+    );
+
+    const result = await confirm(
+      fixture,
+      newToken,
+      resendAt
+    );
+
+    assert.equal(result.success, true);
+
+    const tokens = fixture.sqlite.prepare(`
+      SELECT revocation_reason, consumed_at
+      FROM account_activation_tokens
+      ORDER BY issued_at ASC
+    `).all();
+
+    assert.equal(
+      tokens[0].revocation_reason,
+      "REPLACED_BY_NEW_REQUEST"
+    );
+    assert.ok(tokens[0].revocation_reason);
+    assert.ok(tokens[1].consumed_at);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 test("An activation token cannot be used twice", async () => {
   const fixture = await createFixture();
 
