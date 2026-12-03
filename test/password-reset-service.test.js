@@ -609,3 +609,71 @@ test("Reset URL receives the raw token only for email delivery", async () => {
 
   assert.equal(tokenBindings.includes(token), false);
 });
+
+test("Concurrent reset token uniqueness conflict returns generic response", async () => {
+  const db = new FakeD1();
+  const originalBatch = db.batch.bind(db);
+  let tokenInsertAttempted = false;
+
+  db.batch = async statements => {
+    if (
+      statements.some(statement =>
+        statement.sql.includes(
+          "INSERT INTO password_reset_tokens"
+        )
+      )
+    ) {
+      tokenInsertAttempted = true;
+
+      throw new Error(
+        "D1_ERROR: UNIQUE constraint failed: password_reset_tokens.user_id: SQLITE_CONSTRAINT"
+      );
+    }
+
+    return originalBatch(statements);
+  };
+
+  let emailSent = false;
+
+  const result = await requestPasswordReset(
+    createRequestOptions({
+      db,
+      sendEmail: async () => {
+        emailSent = true;
+      }
+    })
+  );
+
+  assert.equal(tokenInsertAttempted, true);
+  assert.deepEqual(
+    result,
+    passwordResetServiceConfiguration.genericResponse
+  );
+  assert.equal(emailSent, false);
+});
+
+test("Unrelated database failure during token creation is not swallowed", async () => {
+  const db = new FakeD1();
+  const originalBatch = db.batch.bind(db);
+
+  db.batch = async statements => {
+    if (
+      statements.some(statement =>
+        statement.sql.includes(
+          "INSERT INTO password_reset_tokens"
+        )
+      )
+    ) {
+      throw new Error("Simulated unrelated database failure");
+    }
+
+    return originalBatch(statements);
+  };
+
+  await assert.rejects(
+    () => requestPasswordReset(
+      createRequestOptions({ db })
+    ),
+    /Simulated unrelated database failure/
+  );
+});
