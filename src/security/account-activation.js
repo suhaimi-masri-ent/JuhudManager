@@ -66,6 +66,35 @@ function validateIp(value) {
   return value.toLowerCase();
 }
 
+function validateKeyRing(keyRing) {
+  if (
+    !keyRing ||
+    typeof keyRing !== "object" ||
+    Array.isArray(keyRing) ||
+    Object.keys(keyRing).length === 0
+  ) {
+    throw new AppError(
+      "IDENTITY_KEY_CONFIGURATION_INVALID",
+      "Konfigurasi identiti tidak tersedia.",
+      503
+    );
+  }
+
+  for (const [version, secret] of Object.entries(keyRing)) {
+    if (
+      !/^[A-Za-z0-9._-]{1,64}$/.test(version) ||
+      typeof secret !== "string" ||
+      new TextEncoder().encode(secret).byteLength < 32
+    ) {
+      throw new AppError(
+        "IDENTITY_KEY_CONFIGURATION_INVALID",
+        "Konfigurasi identiti tidak sah.",
+        503
+      );
+    }
+  }
+}
+
 async function hmac(secret, value) {
   const key = await crypto.subtle.importKey(
     "raw",
@@ -170,22 +199,21 @@ async function checkRequestRateLimit({
   secret,
   now
 }) {
-  const [emailCount, ipCount] = await Promise.all([
-    incrementRateLimit({
-      db,
-      scope: "EMAIL",
-      subject: email,
-      secret,
-      now
-    }),
-    incrementRateLimit({
-      db,
-      scope: "IP",
-      subject: ip,
-      secret,
-      now
-    })
-  ]);
+  const emailCount = await incrementRateLimit({
+    db,
+    scope: "EMAIL",
+    subject: email,
+    secret,
+    now
+  });
+
+  const ipCount = await incrementRateLimit({
+    db,
+    scope: "REQUEST_IP",
+    subject: ip,
+    secret,
+    now
+  });
 
   return emailCount <= 3 && ipCount <= 10;
 }
@@ -198,134 +226,13 @@ async function checkConfirmationRateLimit({
 }) {
   const count = await incrementRateLimit({
     db,
-    scope: "IP",
+    scope: "CONFIRMATION_IP",
     subject: ip,
     secret,
     now
   });
 
   return count <= 20;
-}
-
-function validateKeyRing(keyRing) {
-  if (
-    !keyRing ||
-    typeof keyRing !== "object" ||
-    Array.isArray(keyRing) ||
-    Object.keys(keyRing).length === 0
-  ) {
-    throw new AppError(
-      "IDENTITY_KEY_CONFIGURATION_INVALID",
-      "Konfigurasi identiti tidak tersedia.",
-      503
-    );
-  }
-}
-
-async function loadApprovedRegistration(db, caseId) {
-  const registration = await db.prepare(`
-    SELECT
-      c.case_id,
-      c.individual_id,
-      c.registration_status,
-      p.workflow_stage
-    FROM registration_cases c
-    JOIN registration_case_profiles p
-      ON p.case_id = c.case_id
-    JOIN individuals i
-      ON i.individual_id = c.individual_id
-    WHERE c.case_id = ?
-      AND i.individual_status = 'ACTIVE'
-    LIMIT 1
-  `).bind(caseId).first();
-
-  if (!registration) {
-    throw new AppError(
-      "REGISTRATION_CASE_NOT_FOUND",
-      "Pendaftaran tidak ditemui.",
-      404
-    );
-  }
-
-  if (
-    registration.registration_status !== "APPROVED" ||
-    registration.workflow_stage !== "APPROVED"
-  ) {
-    throw new AppError(
-      "REGISTRATION_NOT_APPROVED",
-      "Pendaftaran belum diluluskan atau telah selesai.",
-      409
-    );
-  }
-
-  return registration;
-}
-
-async function findVerifiedEmailClaim({
-  db,
-  registration,
-  email,
-  keyRing
-}) {
-  const fingerprints = await createLoginEmailFingerprints(
-    email,
-    keyRing,
-    { issuerScope: "GLOBAL" }
-  );
-
-  const conditions = fingerprints.map(
-    () => "(s.key_version = ? AND s.fingerprint = ?)"
-  );
-
-  const bindings = fingerprints.flatMap(item => [
-    item.keyVersion,
-    item.fingerprint
-  ]);
-
-  const matches = await db.prepare(`
-    SELECT DISTINCT
-      ic.claim_id,
-      ic.individual_id,
-      ic.claim_status
-    FROM identity_claim_slots s
-    JOIN identity_claims ic
-      ON ic.claim_id = s.claim_id
-    JOIN case_identity_claims cic
-      ON cic.claim_id = ic.claim_id
-    WHERE s.identity_type = 'LOGIN_EMAIL'
-      AND s.issuer_scope = 'GLOBAL'
-      AND (${conditions.join(" OR ")})
-      AND ic.individual_id = ?
-      AND ic.claim_status = 'VERIFIED'
-      AND cic.case_id = ?
-      AND cic.individual_id = ?
-      AND cic.link_purpose = 'PRIMARY_IDENTITY'
-      AND cic.link_status = 'ACTIVE'
-      AND EXISTS (
-        SELECT 1
-        FROM identity_verifications iv
-        WHERE iv.claim_id = ic.claim_id
-          AND iv.verification_status = 'SUCCESS'
-      )
-    LIMIT 2
-  `).bind(
-    ...bindings,
-    registration.individual_id,
-    registration.case_id,
-    registration.individual_id
-  ).all();
-
-  const rows = matches.results ?? [];
-
-  if (rows.length !== 1) {
-    throw new AppError(
-      "VERIFIED_EMAIL_IDENTITY_NOT_FOUND",
-      "E-mel tidak sepadan dengan identiti pendaftaran yang telah disahkan.",
-      409
-    );
-  }
-
-  return rows[0].claim_id;
 }
 
 function validateActivationBaseUrl(value) {
@@ -352,16 +259,113 @@ function validateActivationBaseUrl(value) {
   if (
     url.protocol !== "https:" ||
     url.username ||
-    url.password
+    url.password ||
+    url.searchParams.has("token") ||
+    url.hash
   ) {
     throw new AppError(
       "ACCOUNT_ACTIVATION_CONFIGURATION_INVALID",
-      "Pautan aktivasi mesti menggunakan HTTPS.",
+      "Pautan aktivasi mesti menggunakan HTTPS dan URL asas yang bersih.",
       503
     );
   }
 
   return url;
+}
+
+async function loadApprovedRegistration(db, caseId) {
+  return db.prepare(`
+    SELECT
+      c.case_id,
+      c.individual_id,
+      c.registration_status,
+      p.workflow_stage
+    FROM registration_cases c
+    JOIN registration_case_profiles p
+      ON p.case_id = c.case_id
+    JOIN individuals i
+      ON i.individual_id = c.individual_id
+    WHERE c.case_id = ?
+      AND c.registration_status = 'APPROVED'
+      AND p.workflow_stage = 'APPROVED'
+      AND i.individual_status = 'ACTIVE'
+    LIMIT 1
+  `).bind(caseId).first();
+}
+
+async function findVerifiedEmailClaim({
+  db,
+  registration,
+  email,
+  keyRing
+}) {
+  const fingerprints = await createLoginEmailFingerprints(
+    email,
+    keyRing,
+    { issuerScope: "GLOBAL" }
+  );
+
+  const conditions = fingerprints.map(
+    () => "(s.key_version = ? AND s.fingerprint = ?)"
+  );
+
+  const bindings = fingerprints.flatMap(item => [
+    item.keyVersion,
+    item.fingerprint
+  ]);
+
+  const matches = await db.prepare(`
+    SELECT DISTINCT
+      ic.claim_id,
+      ic.individual_id
+    FROM identity_claim_slots s
+    JOIN identity_claims ic
+      ON ic.claim_id = s.claim_id
+    JOIN case_identity_claims cic
+      ON cic.claim_id = ic.claim_id
+    WHERE s.identity_type = 'LOGIN_EMAIL'
+      AND s.issuer_scope = 'GLOBAL'
+      AND (${conditions.join(" OR ")})
+      AND ic.individual_id = ?
+      AND ic.claim_status = 'VERIFIED'
+      AND ic.identity_type = 'LOGIN_EMAIL'
+      AND ic.issuer_scope = 'GLOBAL'
+      AND cic.case_id = ?
+      AND cic.individual_id = ?
+      AND cic.link_purpose = 'PRIMARY_IDENTITY'
+      AND cic.link_status = 'ACTIVE'
+      AND EXISTS (
+        SELECT 1
+        FROM identity_verifications iv
+        WHERE iv.claim_id = ic.claim_id
+          AND iv.verification_status = 'SUCCESS'
+      )
+    LIMIT 2
+  `).bind(
+    ...bindings,
+    registration.individual_id,
+    registration.case_id,
+    registration.individual_id
+  ).all();
+
+  const rows = matches.results ?? [];
+
+  if (rows.length !== 1) {
+    return null;
+  }
+
+  return rows[0].claim_id;
+}
+
+function genericActivationRequestResponse(caseId) {
+  return {
+    success: true,
+    caseId,
+    message:
+      "Jika pendaftaran layak dan alamat e-mel sepadan, pautan aktivasi akan dihantar.",
+    expiresInMinutes: TOKEN_TTL_MINUTES,
+    resendAfterSeconds: RESEND_DELAY_SECONDS
+  };
 }
 
 export async function requestAccountActivation({
@@ -379,7 +383,10 @@ export async function requestAccountActivation({
 }) {
   validateDb(db);
   validateSecret(tokenHmacSecret, "Account activation HMAC secret");
-  validateSecret(rateLimitHmacSecret, "Account activation rate-limit secret");
+  validateSecret(
+    rateLimitHmacSecret,
+    "Account activation rate-limit secret"
+  );
   validateKeyRing(keyRing);
 
   if (typeof sendEmail !== "function") {
@@ -388,10 +395,10 @@ export async function requestAccountActivation({
 
   const idCase = typeof caseId === "string" ? caseId.trim() : "";
 
-  if (!idCase) {
+  if (!idCase || idCase.length > 128) {
     throw new AppError(
-      "CASE_ID_REQUIRED",
-      "Case ID diperlukan.",
+      "INVALID_ACCOUNT_ACTIVATION_REQUEST",
+      "Permintaan aktivasi tidak sah.",
       400
     );
   }
@@ -417,12 +424,32 @@ export async function requestAccountActivation({
 
   const registration = await loadApprovedRegistration(db, idCase);
 
+  if (!registration) {
+    return genericActivationRequestResponse(idCase);
+  }
+
   const claimId = await findVerifiedEmailClaim({
     db,
     registration,
     email: normalizedEmail,
     keyRing
   });
+
+  if (!claimId) {
+    return genericActivationRequestResponse(idCase);
+  }
+
+  const existingLink = await db.prepare(`
+    SELECT link_id
+    FROM individual_account_links
+    WHERE individual_id = ?
+      AND link_status = 'ACTIVE'
+    LIMIT 1
+  `).bind(registration.individual_id).first();
+
+  if (existingLink) {
+    return genericActivationRequestResponse(idCase);
+  }
 
   const previous = await db.prepare(`
     SELECT token_id, resend_after
@@ -513,8 +540,6 @@ export async function requestAccountActivation({
       expiresInMinutes: TOKEN_TTL_MINUTES
     });
   } catch {
-    const failedAt = iso(new Date());
-
     await db.prepare(`
       UPDATE account_activation_tokens
       SET
@@ -522,9 +547,10 @@ export async function requestAccountActivation({
         revoked_at = ?,
         revocation_reason = 'EMAIL_DELIVERY_FAILED'
       WHERE token_id = ?
+        AND delivery_status = 'PENDING'
         AND consumed_at IS NULL
         AND revoked_at IS NULL
-    `).bind(failedAt, tokenId).run();
+    `).bind(issuedAt, tokenId).run();
 
     throw new AppError(
       "ACCOUNT_ACTIVATION_DELIVERY_FAILED",
@@ -533,7 +559,7 @@ export async function requestAccountActivation({
     );
   }
 
-  await db.prepare(`
+  const delivery = await db.prepare(`
     UPDATE account_activation_tokens
     SET delivery_status = 'SENT'
     WHERE token_id = ?
@@ -542,13 +568,15 @@ export async function requestAccountActivation({
       AND revoked_at IS NULL
   `).bind(tokenId).run();
 
-  return {
-    success: true,
-    caseId: idCase,
-    message: "Pautan aktivasi telah dihantar.",
-    expiresInMinutes: TOKEN_TTL_MINUTES,
-    resendAfterSeconds: RESEND_DELAY_SECONDS
-  };
+  if ((delivery.meta?.changes ?? 0) !== 1) {
+    throw new AppError(
+      "ACCOUNT_ACTIVATION_DELIVERY_STATE_CONFLICT",
+      "Status penghantaran pautan aktivasi tidak dapat disahkan.",
+      409
+    );
+  }
+
+  return genericActivationRequestResponse(idCase);
 }
 
 export async function confirmAccountActivation({
@@ -563,7 +591,10 @@ export async function confirmAccountActivation({
 }) {
   validateDb(db);
   validateSecret(tokenHmacSecret, "Account activation HMAC secret");
-  validateSecret(rateLimitHmacSecret, "Account activation rate-limit secret");
+  validateSecret(
+    rateLimitHmacSecret,
+    "Account activation rate-limit secret"
+  );
 
   if (
     typeof token !== "string" ||
@@ -631,15 +662,8 @@ export async function confirmAccountActivation({
     LIMIT 1
   `).bind(digest).first();
 
-  if (!activation) {
-    throw new AppError(
-      "INVALID_ACCOUNT_ACTIVATION_TOKEN",
-      "Pautan aktivasi tidak sah atau telah tamat tempoh.",
-      400
-    );
-  }
-
   if (
+    !activation ||
     activation.consumed_at ||
     activation.revoked_at ||
     activation.delivery_status !== "SENT" ||
@@ -654,56 +678,13 @@ export async function confirmAccountActivation({
     );
   }
 
-  const registration = await db.prepare(`
-    SELECT
-      c.registration_status,
-      c.individual_id,
-      p.workflow_stage
-    FROM registration_cases c
-    JOIN registration_case_profiles p
-      ON p.case_id = c.case_id
-    JOIN individuals i
-      ON i.individual_id = c.individual_id
-    WHERE c.case_id = ?
-      AND i.individual_status = 'ACTIVE'
-    LIMIT 1
-  `).bind(activation.case_id).first();
-
-  if (
-    !registration ||
-    registration.individual_id !== activation.individual_id ||
-    registration.registration_status !== "APPROVED" ||
-    registration.workflow_stage !== "APPROVED"
-  ) {
-    throw new AppError(
-      "ACCOUNT_ACTIVATION_NOT_ELIGIBLE",
-      "Pendaftaran tidak lagi layak untuk aktivasi.",
-      409
-    );
-  }
-
-  const existingLink = await db.prepare(`
-    SELECT link_id
-    FROM individual_account_links
-    WHERE individual_id = ?
-      AND link_status = 'ACTIVE'
-    LIMIT 1
-  `).bind(activation.individual_id).first();
-
-  if (existingLink) {
-    throw new AppError(
-      "INDIVIDUAL_ALREADY_HAS_ACTIVE_ACCOUNT",
-      "Individu ini telah mempunyai akaun aktif.",
-      409
-    );
-  }
-
   const password = await hashPassword(newPassword);
 
   const userId = id();
   const credentialId = id();
   const individualLinkId = id();
   const caseLinkId = id();
+
   const occurredAt = iso(now);
   const actorId = `account-activation:${activation.token_id}`;
 
@@ -712,10 +693,14 @@ export async function confirmAccountActivation({
     activationTokenId: activation.token_id
   });
 
-  const results = await db.batch([
+  const statements = [
+    // The receipt trigger validates the consumed token and all
+    // registration, identity and Individual eligibility conditions.
     db.prepare(`
       UPDATE account_activation_tokens
-      SET consumed_at = ?
+      SET
+        consumed_at = ?,
+        attempt_count = attempt_count + 1
       WHERE token_id = ?
         AND token_digest = ?
         AND delivery_status = 'SENT'
@@ -728,10 +713,22 @@ export async function confirmAccountActivation({
           FROM registration_cases c
           JOIN registration_case_profiles p
             ON p.case_id = c.case_id
+          JOIN individuals i
+            ON i.individual_id = c.individual_id
           WHERE c.case_id = account_activation_tokens.case_id
             AND c.individual_id = account_activation_tokens.individual_id
             AND c.registration_status = 'APPROVED'
             AND p.workflow_stage = 'APPROVED'
+            AND i.individual_status = 'ACTIVE'
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM identity_claims ic
+          WHERE ic.claim_id = account_activation_tokens.claim_id
+            AND ic.individual_id = account_activation_tokens.individual_id
+            AND ic.claim_status = 'VERIFIED'
+            AND ic.identity_type = 'LOGIN_EMAIL'
+            AND ic.issuer_scope = 'GLOBAL'
         )
         AND NOT EXISTS (
           SELECT 1
@@ -749,6 +746,29 @@ export async function confirmAccountActivation({
     ),
 
     db.prepare(`
+      INSERT INTO account_activation_receipts (
+        token_id,
+        user_id,
+        case_id,
+        individual_id,
+        claim_id,
+        actor_id,
+        request_id,
+        created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      activation.token_id,
+      userId,
+      activation.case_id,
+      activation.individual_id,
+      activation.claim_id,
+      actorId,
+      requestId,
+      occurredAt
+    ),
+
+    db.prepare(`
       INSERT INTO user_accounts (
         user_id,
         account_status,
@@ -757,21 +777,13 @@ export async function confirmAccountActivation({
         created_by,
         updated_by
       )
-      SELECT ?, 'PENDING_ACTIVATION', ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM account_activation_tokens
-        WHERE token_id = ?
-          AND consumed_at = ?
-      )
+      VALUES (?, 'PENDING_ACTIVATION', ?, ?, ?, ?)
     `).bind(
       userId,
       occurredAt,
       occurredAt,
       actorId,
-      actorId,
-      activation.token_id,
-      occurredAt
+      actorId
     ),
 
     db.prepare(`
@@ -788,13 +800,7 @@ export async function confirmAccountActivation({
         created_by,
         updated_by
       )
-      SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_accounts
-        WHERE user_id = ?
-          AND account_status = 'PENDING_ACTIVATION'
-      )
+      VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
     `).bind(
       credentialId,
       userId,
@@ -805,8 +811,7 @@ export async function confirmAccountActivation({
       occurredAt,
       occurredAt,
       actorId,
-      actorId,
-      userId
+      actorId
     ),
 
     db.prepare(`
@@ -817,15 +822,9 @@ export async function confirmAccountActivation({
         updated_by = ?
       WHERE user_id = ?
         AND account_status = 'PENDING_ACTIVATION'
-        AND EXISTS (
-          SELECT 1
-          FROM user_credentials
-          WHERE user_id = ?
-        )
     `).bind(
       occurredAt,
       actorId,
-      userId,
       userId
     ),
 
@@ -841,19 +840,7 @@ export async function confirmAccountActivation({
         created_at,
         updated_at
       )
-      SELECT ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_accounts
-        WHERE user_id = ?
-          AND account_status = 'ACTIVE'
-      )
-      AND EXISTS (
-        SELECT 1
-        FROM account_activation_tokens
-        WHERE token_id = ?
-          AND consumed_at = ?
-      )
+      VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
     `).bind(
       individualLinkId,
       activation.individual_id,
@@ -862,9 +849,6 @@ export async function confirmAccountActivation({
       actorId,
       actorId,
       occurredAt,
-      occurredAt,
-      userId,
-      activation.token_id,
       occurredAt
     ),
 
@@ -881,12 +865,7 @@ export async function confirmAccountActivation({
         request_id,
         created_at
       )
-      SELECT ?, ?, 'LINKED', 'ACTIVE', 'APPLICANT', ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM individual_account_links
-        WHERE link_id = ?
-      )
+      VALUES (?, ?, 'LINKED', 'ACTIVE', 'APPLICANT', ?, ?, ?, ?, ?)
     `).bind(
       id(),
       individualLinkId,
@@ -894,8 +873,7 @@ export async function confirmAccountActivation({
       "SELF_SERVICE_ACCOUNT_ACTIVATION",
       eventData,
       requestId,
-      occurredAt,
-      individualLinkId
+      occurredAt
     ),
 
     db.prepare(`
@@ -912,19 +890,7 @@ export async function confirmAccountActivation({
         created_at,
         updated_at
       )
-      SELECT ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM individual_account_links
-        WHERE link_id = ?
-          AND link_status = 'ACTIVE'
-      )
-      AND EXISTS (
-        SELECT 1
-        FROM registration_cases
-        WHERE case_id = ?
-          AND registration_status = 'APPROVED'
-      )
+      VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, ?)
     `).bind(
       caseLinkId,
       activation.case_id,
@@ -935,9 +901,7 @@ export async function confirmAccountActivation({
       actorId,
       actorId,
       occurredAt,
-      occurredAt,
-      individualLinkId,
-      activation.case_id
+      occurredAt
     ),
 
     db.prepare(`
@@ -954,12 +918,7 @@ export async function confirmAccountActivation({
         request_id,
         created_at
       )
-      SELECT ?, ?, ?, 'LINKED', 'ACTIVE', 'APPLICANT', ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM case_account_links
-        WHERE case_account_link_id = ?
-      )
+      VALUES (?, ?, ?, 'LINKED', 'ACTIVE', 'APPLICANT', ?, ?, ?, ?, ?)
     `).bind(
       id(),
       caseLinkId,
@@ -968,8 +927,7 @@ export async function confirmAccountActivation({
       "SELF_SERVICE_ACCOUNT_ACTIVATION",
       eventData,
       requestId,
-      occurredAt,
-      caseLinkId
+      occurredAt
     ),
 
     db.prepare(`
@@ -981,20 +939,11 @@ export async function confirmAccountActivation({
         updated_by = ?
       WHERE case_id = ?
         AND registration_status = 'APPROVED'
-        AND EXISTS (
-          SELECT 1
-          FROM case_account_links
-          WHERE case_id = ?
-            AND user_id = ?
-            AND link_status = 'ACTIVE'
-        )
     `).bind(
       occurredAt,
       occurredAt,
       actorId,
-      activation.case_id,
-      activation.case_id,
-      userId
+      activation.case_id
     ),
 
     db.prepare(`
@@ -1004,15 +953,8 @@ export async function confirmAccountActivation({
         updated_at = ?
       WHERE case_id = ?
         AND workflow_stage = 'APPROVED'
-        AND EXISTS (
-          SELECT 1
-          FROM registration_cases
-          WHERE case_id = ?
-            AND registration_status = 'COMPLETED'
-        )
     `).bind(
       occurredAt,
-      activation.case_id,
       activation.case_id
     ),
 
@@ -1030,14 +972,10 @@ export async function confirmAccountActivation({
         request_id,
         created_at
       )
-      SELECT ?, ?, 'ACCOUNT_ACTIVATED', 'APPROVED', 'COMPLETED',
+      VALUES (
+        ?, ?, 'ACCOUNT_ACTIVATED', 'APPROVED', 'COMPLETED',
         'APPLICANT', ?, 'SELF_SERVICE_ACCOUNT_ACTIVATION',
         ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM registration_cases
-        WHERE case_id = ?
-          AND registration_status = 'COMPLETED'
       )
     `).bind(
       id(),
@@ -1045,8 +983,7 @@ export async function confirmAccountActivation({
       activation.individual_id,
       eventData,
       requestId,
-      occurredAt,
-      activation.case_id
+      occurredAt
     ),
 
     db.prepare(`
@@ -1061,21 +998,17 @@ export async function confirmAccountActivation({
         event_data_json,
         occurred_at
       )
-      SELECT ?, ?, 'CREDENTIAL_CREATED', 'SERVICE', ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_credentials
-        WHERE user_id = ?
+      VALUES (
+        ?, ?, 'CREDENTIAL_CREATED', 'SERVICE', ?,
+        'SELF_SERVICE_ACCOUNT_ACTIVATION', ?, ?, ?
       )
     `).bind(
       id(),
       userId,
       actorId,
-      "SELF_SERVICE_ACCOUNT_ACTIVATION",
       requestId,
       eventData,
-      occurredAt,
-      userId
+      occurredAt
     ),
 
     db.prepare(`
@@ -1092,20 +1025,9 @@ export async function confirmAccountActivation({
         event_data_json,
         occurred_at
       )
-      SELECT
+      VALUES (
         ?, 'ACCOUNT', 'ACCOUNT_ACTIVATED', 'SUCCESS',
         'APPLICANT', ?, 'USER_ACCOUNT', ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM user_accounts
-        WHERE user_id = ?
-          AND account_status = 'ACTIVE'
-      )
-      AND EXISTS (
-        SELECT 1
-        FROM registration_cases
-        WHERE case_id = ?
-          AND registration_status = 'COMPLETED'
       )
     `).bind(
       id(),
@@ -1113,49 +1035,18 @@ export async function confirmAccountActivation({
       userId,
       requestId,
       eventData,
-      occurredAt,
-      userId,
-      activation.case_id
+      occurredAt
     )
-  ]);
+  ];
 
-  const finalState = await db.prepare(`
-    SELECT
-      u.account_status,
-      c.registration_status,
-      p.workflow_stage,
-      l.link_status AS individual_link_status,
-      cl.link_status AS case_link_status,
-      t.consumed_at
-    FROM user_accounts u
-    JOIN individual_account_links l
-      ON l.user_id = u.user_id
-    JOIN case_account_links cl
-      ON cl.user_id = u.user_id
-    JOIN registration_cases c
-      ON c.case_id = cl.case_id
-    JOIN registration_case_profiles p
-      ON p.case_id = c.case_id
-    JOIN account_activation_tokens t
-      ON t.token_id = ?
-    WHERE u.user_id = ?
-      AND l.link_status = 'ACTIVE'
-      AND cl.link_status = 'ACTIVE'
-    LIMIT 1
-  `).bind(activation.token_id, userId).first();
-
-  if (
-    !finalState ||
-    finalState.account_status !== "ACTIVE" ||
-    finalState.registration_status !== "COMPLETED" ||
-    finalState.workflow_stage !== "COMPLETED" ||
-    finalState.individual_link_status !== "ACTIVE" ||
-    finalState.case_link_status !== "ACTIVE" ||
-    !finalState.consumed_at
-  ) {
+  try {
+    // D1 batch executes these statements transactionally.
+    // Any constraint or trigger failure must roll back the entire batch.
+    await db.batch(statements);
+  } catch {
     throw new AppError(
       "ACCOUNT_ACTIVATION_CONFLICT",
-      "Aktivasi tidak dapat diselesaikan. Sila hubungi pentadbir.",
+      "Aktivasi tidak dapat diselesaikan. Pautan mungkin telah digunakan atau pendaftaran tidak lagi layak.",
       409
     );
   }
@@ -1165,6 +1056,7 @@ export async function confirmAccountActivation({
     userId,
     accountStatus: "ACTIVE",
     registrationStatus: "COMPLETED",
-    message: "Akaun berjaya diaktifkan. Sila log masuk menggunakan e-mel dan kata laluan baharu."
+    message:
+      "Akaun berjaya diaktifkan. Sila log masuk menggunakan e-mel dan kata laluan baharu."
   };
 }
