@@ -285,7 +285,7 @@ async function createFixture() {
   };
 }
 
-async function issueActivationLink(fixture) {
+async function issueActivationLink(fixture, now = NOW) {
   let sentEmail = null;
 
   const result = await requestAccountActivation({
@@ -298,7 +298,7 @@ async function issueActivationLink(fixture) {
     rateLimitHmacSecret: RATE_SECRET,
     baseUrl: "https://app.example.test/activate",
     requestId: "request-activation-test",
-    now: NOW,
+    now,
     sendEmail: async message => {
       sentEmail = message;
     }
@@ -329,7 +329,7 @@ async function issueActivationLink(fixture) {
   return token;
 }
 
-async function confirm(fixture, token) {
+async function confirm(fixture, token, now = NOW) {
   return confirmAccountActivation({
     db: fixture.db,
     token,
@@ -338,7 +338,7 @@ async function confirm(fixture, token) {
     tokenHmacSecret: TOKEN_SECRET,
     rateLimitHmacSecret: RATE_SECRET,
     requestId: "request-confirmation-test",
-    now: NOW
+    now
   });
 }
 
