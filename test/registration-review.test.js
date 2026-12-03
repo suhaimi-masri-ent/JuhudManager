@@ -175,10 +175,10 @@ async function createFixture() {
     );
   }
 
-  const rawTokens = {
-    super: "super-review-token-12345678901234567890",
-    admin: "admin-review-token-12345678901234567890"
-  };
+const rawTokens = {
+  super: "super-review-integration-token-123456789012345678901234567890",
+  admin: "country-admin-review-integration-token-123456789012345678901234567890"
+};
 
   for (const [sessionId, userId, rawToken] of [
     ["session-super", "super-1", rawTokens.super],
