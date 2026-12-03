@@ -483,3 +483,43 @@ test("SQLite: LIMITED account can reset password", async () => {
   }
 });
 
+
+test("SQLite: stale token is rejected after credential version changes", async () => {
+  const db = new SQLiteD1Adapter();
+
+  try {
+    addAccount(db);
+    await addSentToken(db);
+
+    // Simulate a password change made after this token was issued.
+    db.sqlite.prepare(`
+      UPDATE user_credentials
+      SET credential_version = 2
+      WHERE user_id = 'user-test-001'
+    `).run();
+
+    const result = await confirmPasswordReset(
+      createOptions(db)
+    );
+
+    assert.deepEqual(result, { success: false });
+
+    const credential = db.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = 'user-test-001'
+    `).get();
+
+    const token = db.sqlite.prepare(`
+      SELECT consumed_at
+      FROM password_reset_tokens
+      WHERE reset_token_id = 'reset-test-001'
+    `).get();
+
+    assert.equal(credential.credential_version, 2);
+    assert.equal(token.consumed_at, null);
+  } finally {
+    db.close();
+  }
+});
+
