@@ -1,3 +1,4 @@
+
 import {
   createLoginEmailFingerprints,
   normalizeLoginEmail
@@ -7,6 +8,10 @@ import {
   generateResetToken,
   digestResetToken
 } from "./reset-token.js";
+
+import {
+  checkPasswordResetRateLimit
+} from "./password-reset-rate-limiter.js";
 
 const TOKEN_TTL_MINUTES = 15;
 
@@ -65,6 +70,7 @@ function validateDependencies({
   db,
   keyRing,
   tokenHmacSecret,
+  rateLimitHmacSecret,
   baseUrl,
   sendEmail
 }) {
@@ -91,6 +97,15 @@ function validateDependencies({
   ) {
     throw new TypeError(
       "Password reset HMAC secret must contain at least 32 bytes."
+    );
+  }
+
+  if (
+    typeof rateLimitHmacSecret !== "string" ||
+    new TextEncoder().encode(rateLimitHmacSecret).byteLength < 32
+  ) {
+    throw new TypeError(
+      "Rate limit HMAC secret must contain at least 32 bytes."
     );
   }
 
@@ -202,8 +217,10 @@ function createRecoveryEventStatement(
 export async function requestPasswordReset({
   db,
   email,
+  clientIp,
   keyRing,
   tokenHmacSecret,
+  rateLimitHmacSecret,
   baseUrl,
   sendEmail,
   requestId = null,
@@ -213,11 +230,26 @@ export async function requestPasswordReset({
     db,
     keyRing,
     tokenHmacSecret,
+    rateLimitHmacSecret,
     baseUrl,
     sendEmail
   });
 
   const timestamp = getTimestamp(now);
+
+  // Rate limiting must happen before email validation and account lookup.
+  // Invalid email requests still consume the IP quota.
+  const rateLimit = await checkPasswordResetRateLimit({
+    db,
+    email,
+    clientIp,
+    hmacSecret: rateLimitHmacSecret,
+    now
+  });
+
+  if (!rateLimit.allowed) {
+    return { ...GENERIC_RESPONSE };
+  }
 
   let normalizedEmail;
 
@@ -250,7 +282,6 @@ export async function requestPasswordReset({
   const rawToken = generateResetToken();
 
   // This secret is dedicated to reset-token digests.
-  // It is never taken from the identity fingerprint key ring.
   const tokenDigest = await digestResetToken(
     rawToken,
     tokenHmacSecret
@@ -415,7 +446,6 @@ export async function requestPasswordReset({
   }
 
   // Only mark SENT after the delivery provider accepts the request.
-  // Do not add another RESET_TOKEN_ISSUED event here.
   await db.prepare(`
     UPDATE password_reset_tokens
     SET delivery_status = 'SENT'
