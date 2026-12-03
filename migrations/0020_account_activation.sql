@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS account_activation_tokens (
   delivery_status TEXT NOT NULL DEFAULT 'PENDING'
     CHECK (delivery_status IN ('PENDING', 'SENT', 'FAILED')),
 
+  attempt_count INTEGER NOT NULL DEFAULT 0
+    CHECK (attempt_count BETWEEN 0 AND 5),  
+
   consumed_at TEXT,
   revoked_at TEXT,
   revocation_reason TEXT,
