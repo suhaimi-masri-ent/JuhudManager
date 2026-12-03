@@ -424,7 +424,7 @@ test("Successful email delivery does not create a duplicate recovery event", asy
   const issuedEvents = db.batches
     .flat()
     .filter(statement =>
-      statement.sql.includes("RESET_TOKEN_ISSUED")
+      statement.bindings.includes("RESET_TOKEN_ISSUED")
     );
 
   assert.equal(issuedEvents.length, 1);
