@@ -307,6 +307,49 @@ test("No token is issued for DISABLED account", async () => {
   );
 });
 
+test("LIMITED account can request password reset", async () => {
+  const db = new FakeD1({
+    accounts: [
+      {
+        user_id: "user-limited-001",
+        credential_version: 1,
+        account_status: "LIMITED"
+      }
+    ]
+  });
+
+  let deliveredEmail;
+
+  const result = await requestPasswordReset(
+    createRequestOptions({
+      db,
+      sendEmail: async message => {
+        deliveredEmail = message;
+      }
+    })
+  );
+
+  assert.deepEqual(
+    result,
+    passwordResetServiceConfiguration.genericResponse
+  );
+
+  assert.equal(deliveredEmail.to, "user@example.com");
+  assert.ok(
+    findStatement(db, "INSERT INTO password_reset_tokens")
+  );
+
+  const identityLookup = db.preparedStatements.find(statement =>
+    statement.sql.includes("SELECT DISTINCT")
+  );
+
+  assert.ok(identityLookup);
+  assert.match(
+    identityLookup.sql,
+    /u\.account_status IN \('ACTIVE', 'LIMITED'\)/
+  );
+});
+
 test("No token is issued when identity resolves ambiguously", async () => {
   const db = new FakeD1({
     accounts: [
