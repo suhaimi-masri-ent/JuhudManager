@@ -683,6 +683,54 @@ test("A failed account-link event rolls back the complete activation transaction
   }
 });
 
+test("Failed activation email delivery revokes the token without creating an account", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await assert.rejects(
+      () => requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: EMAIL,
+        clientIp: "192.0.2.40",
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        requestId: "request-activation-delivery-failure",
+        now: NOW,
+        sendEmail: async () => {
+          throw new Error("Simulated Brevo delivery failure");
+        }
+      }),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_DELIVERY_FAILED"
+    );
+
+    const token = fixture.sqlite.prepare(`
+      SELECT delivery_status, revoked_at, revocation_reason
+      FROM account_activation_tokens
+      WHERE case_id = ?
+    `).get(fixture.caseId);
+
+    assert.equal(token.delivery_status, "FAILED");
+    assert.ok(token.revoked_at);
+    assert.equal(
+      token.revocation_reason,
+      "EMAIL_DELIVERY_FAILED"
+    );
+
+    const accounts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_accounts
+    `).get();
+
+    assert.equal(accounts.total, 0);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 test("An incorrect email does not issue an activation token", async () => {
   const fixture = await createFixture();
 
