@@ -731,6 +731,70 @@ test("Failed activation email delivery revokes the token without creating an acc
   }
 });
 
+test("Applicant can request a new activation link after email delivery failure", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await assert.rejects(
+      () => requestAccountActivation({
+        db: fixture.db,
+        caseId: fixture.caseId,
+        email: EMAIL,
+        clientIp: "192.0.2.41",
+        keyRing: KEY_RING,
+        tokenHmacSecret: TOKEN_SECRET,
+        rateLimitHmacSecret: RATE_SECRET,
+        baseUrl: "https://app.example.test/activate",
+        now: NOW,
+        sendEmail: async () => {
+          throw new Error("Simulated delivery failure");
+        }
+      }),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_DELIVERY_FAILED"
+    );
+
+    const retryAt = new Date(NOW.getTime() + 1000);
+    let sentEmail = null;
+
+    const result = await requestAccountActivation({
+      db: fixture.db,
+      caseId: fixture.caseId,
+      email: EMAIL,
+      clientIp: "192.0.2.41",
+      keyRing: KEY_RING,
+      tokenHmacSecret: TOKEN_SECRET,
+      rateLimitHmacSecret: RATE_SECRET,
+      baseUrl: "https://app.example.test/activate",
+      now: retryAt,
+      sendEmail: async message => {
+        sentEmail = message;
+      }
+    });
+
+    assert.equal(result.success, true);
+    assert.ok(sentEmail);
+
+    const tokens = fixture.sqlite.prepare(`
+      SELECT delivery_status, revocation_reason
+      FROM account_activation_tokens
+      WHERE case_id = ?
+      ORDER BY issued_at ASC
+    `).all(fixture.caseId);
+
+    assert.equal(tokens.length, 2);
+    assert.equal(tokens[0].delivery_status, "FAILED");
+    assert.equal(
+      tokens[0].revocation_reason,
+      "EMAIL_DELIVERY_FAILED"
+    );
+    assert.equal(tokens[1].delivery_status, "SENT");
+    assert.equal(tokens[1].revocation_reason, null);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 test("An incorrect email does not issue an activation token", async () => {
   const fixture = await createFixture();
 
