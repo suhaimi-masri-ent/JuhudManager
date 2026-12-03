@@ -494,9 +494,15 @@ test("SQLite: PENDING_ACTIVATION account cannot reset password", async () => {
   const db = new SQLiteD1Adapter();
 
   try {
-    addAccount(db, "PENDING_ACTIVATION");
+    addAccount(db);
     await addSentToken(db);
     addActiveSession(db);
+
+    db.sqlite.prepare(`
+      UPDATE user_accounts
+      SET account_status = 'PENDING_ACTIVATION'
+      WHERE user_id = 'user-test-001'
+    `).run();
 
     const result = await confirmPasswordReset(
       createOptions(db)
