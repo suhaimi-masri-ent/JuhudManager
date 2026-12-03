@@ -80,3 +80,76 @@ export async function sendPasswordResetEmail({
 
   return { accepted: true };
 }
+
+
+export async function sendRegistrationEmailOtp({
+  apiKey,
+  fromEmail,
+  fromName = "JuhudManager",
+  to,
+  otp,
+  expiresInMinutes = 5
+}) {
+  if (
+    typeof apiKey !== "string" ||
+    apiKey.trim().length === 0 ||
+    typeof fromEmail !== "string" ||
+    fromEmail.trim().length === 0 ||
+    typeof to !== "string" ||
+    to.trim().length === 0 ||
+    typeof otp !== "string" ||
+    !/^\d{6}$/.test(otp)
+  ) {
+    throw new TypeError("Registration OTP email configuration is incomplete.");
+  }
+
+  const response = await fetch(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        sender: {
+          name: fromName,
+          email: fromEmail
+        },
+        to: [{ email: to }],
+        subject: "Pengesahan E-mel Pendaftaran JuhudManager",
+        htmlContent: `
+          <p>Assalamualaikum,</p>
+          <p>Gunakan kod berikut untuk mengesahkan alamat e-mel bagi pendaftaran JuhudManager:</p>
+          <h2>${otp}</h2>
+          <p>Kod ini sah selama ${expiresInMinutes} minit.</p>
+          <p>Jangan kongsi kod ini dengan sesiapa.</p>
+          <p>Jika anda tidak membuat permintaan ini, abaikan e-mel ini.</p>
+          <p>JuhudManager</p>
+        `,
+        textContent: [
+          "Assalamualaikum,",
+          "",
+          "Kod pengesahan e-mel pendaftaran JuhudManager:",
+          "",
+          otp,
+          "",
+          `Kod ini sah selama ${expiresInMinutes} minit.`,
+          "Jangan kongsi kod ini dengan sesiapa.",
+          "Jika anda tidak membuat permintaan ini, abaikan e-mel ini.",
+          "",
+          "JuhudManager"
+        ].join("\n")
+      }),
+      signal: AbortSignal.timeout(10000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Registration OTP email delivery failed.");
+  }
+
+  return { accepted: true };
+}
+
