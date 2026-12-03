@@ -9,23 +9,23 @@ const env = {
   ALLOWED_ORIGIN: "https://example.test"
 };
 
-function createRequest(body, headers = {}) {
-  return new Request(
-    "https://example.test/auth/password-reset/request",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...headers
-      },
-      body: JSON.stringify(body)
-    }
-  );
+const endpoint =
+  "https://example.test/auth/password-reset/request";
+
+function jsonRequest(body, headers = {}) {
+  return new Request(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...headers
+    },
+    body: JSON.stringify(body)
+  });
 }
 
-test("password reset endpoint rejects missing trusted Cloudflare IP", async () => {
+test("rejects requests without Cloudflare client IP", async () => {
   const response = await worker.fetch(
-    createRequest({ email: "person@example.test" }),
+    jsonRequest({ email: "person@example.test" }),
     env
   );
 
@@ -38,9 +38,9 @@ test("password reset endpoint rejects missing trusted Cloudflare IP", async () =
   );
 });
 
-test("password reset endpoint rejects caller supplied IP fields", async () => {
+test("rejects caller-supplied IP fields", async () => {
   const response = await worker.fetch(
-    createRequest({
+    jsonRequest({
       email: "person@example.test",
       clientIp: "203.0.113.10"
     }, {
@@ -58,10 +58,43 @@ test("password reset endpoint rejects caller supplied IP fields", async () => {
   );
 });
 
-test("password reset endpoint rejects non-string email", async () => {
+test("rejects non-string email", async () => {
   const response = await worker.fetch(
-    createRequest({ email: 123 }, {
-      "CF-Connecting-IP": "203.0.113.20"
+    jsonRequest(
+      { email: 123 },
+      { "CF-Connecting-IP": "203.0.113.20" }
+    ),
+    env
+  );
+
+  assert.equal(response.status, 400);
+});
+
+test("rejects non-JSON requests", async () => {
+  const response = await worker.fetch(
+    new Request(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/plain",
+        "CF-Connecting-IP": "203.0.113.20"
+      },
+      body: "person@example.test"
+    }),
+    env
+  );
+
+  assert.equal(response.status, 415);
+});
+
+test("rejects malformed JSON", async () => {
+  const response = await worker.fetch(
+    new Request(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "203.0.113.20"
+      },
+      body: "{invalid"
     }),
     env
   );
@@ -69,30 +102,66 @@ test("password reset endpoint rejects non-string email", async () => {
   assert.equal(response.status, 400);
 });
 
-test("password reset endpoint rejects non-JSON requests", async () => {
+test("rejects unsupported HTTP methods", async () => {
   const response = await worker.fetch(
-    new Request(
-      "https://example.test/auth/password-reset/request",
+    new Request(endpoint, { method: "GET" }),
+    env
+  );
+
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("Allow"), "POST");
+});
+
+test("fails closed when D1 is unavailable", async () => {
+  const response = await worker.fetch(
+    jsonRequest(
+      { email: "person@example.test" },
+      { "CF-Connecting-IP": "203.0.113.20" }
+    ),
+    env
+  );
+
+  const body = await response.json();
+
+  assert.equal(response.status, 500);
+  assert.equal(
+    body.error.code,
+    "INTERNAL_SERVER_ERROR"
+  );
+  assert.equal(
+    body.error.message,
+    "Internal server error."
+  );
+
+  assert.equal(
+    JSON.stringify(body).includes("password-reset-service"),
+    false
+  );
+});
+
+test("rejects an unapproved CORS origin", async () => {
+  const response = await worker.fetch(
+    jsonRequest(
+      { email: "person@example.test" },
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "text/plain",
-          "CF-Connecting-IP": "203.0.113.20"
-        },
-        body: "person@example.test"
+        Origin: "https://attacker.example",
+        "CF-Connecting-IP": "203.0.113.20"
       }
     ),
     env
   );
 
-  assert.equal(response.status, 415);
+  assert.equal(response.status, 403);
 });
 
-test("password reset endpoint returns no-store response headers", async () => {
+test("all JSON responses disable caching", async () => {
   const response = await worker.fetch(
-    createRequest({ email: "person@example.test" }),
+    jsonRequest({ email: "person@example.test" }),
     env
   );
 
-  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(
+    response.headers.get("Cache-Control"),
+    "no-store"
+  );
 });
