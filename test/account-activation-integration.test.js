@@ -938,6 +938,186 @@ test("More than twenty activation confirmation attempts from the same IP are rat
 });
 
 
+test("Concurrent activation attempts create exactly one account", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+
+    const results = await Promise.allSettled([
+      confirm(fixture, token),
+      confirm(fixture, token)
+    ]);
+
+    const successful = results.filter(
+      result => result.status === "fulfilled"
+    );
+
+    const failed = results.filter(
+      result => result.status === "rejected"
+    );
+
+    assert.equal(successful.length, 1);
+    assert.equal(failed.length, 1);
+
+    const accounts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_accounts
+    `).get();
+
+    const credentials = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_credentials
+    `).get();
+
+    const receipts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_activation_receipts
+    `).get();
+
+    const links = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM individual_account_links
+      WHERE individual_id = ?
+        AND link_status = 'ACTIVE'
+    `).get(fixture.individualId);
+
+    assert.equal(accounts.total, 1);
+    assert.equal(credentials.total, 1);
+    assert.equal(receipts.total, 1);
+    assert.equal(links.total, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Activation is rejected when registration is no longer approved", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+
+    fixture.sqlite.prepare(`
+      UPDATE registration_cases
+      SET registration_status = 'CANCELLED'
+      WHERE case_id = ?
+    `).run(fixture.caseId);
+
+    await assert.rejects(
+      () => confirm(fixture, token),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_CONFLICT"
+    );
+
+    const accounts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_accounts
+    `).get();
+
+    const receipts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_activation_receipts
+    `).get();
+
+    assert.equal(accounts.total, 0);
+    assert.equal(receipts.total, 0);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Activation is rejected when verified email identity is revoked", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+
+    fixture.sqlite.prepare(`
+      UPDATE identity_claims
+      SET claim_status = 'REVOKED'
+      WHERE claim_id = ?
+    `).run(fixture.claimId);
+
+    await assert.rejects(
+      () => confirm(fixture, token),
+      error =>
+        error.code === "ACCOUNT_ACTIVATION_CONFLICT"
+    );
+
+    const accounts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM user_accounts
+    `).get();
+
+    const receipts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_activation_receipts
+    `).get();
+
+    assert.equal(accounts.total, 0);
+    assert.equal(receipts.total, 0);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Activation token and receipt history cannot be modified or deleted", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const token = await issueActivationLink(fixture);
+    const result = await confirm(fixture, token);
+
+    const receipt = fixture.sqlite.prepare(`
+      SELECT token_id
+      FROM account_activation_receipts
+      WHERE user_id = ?
+    `).get(result.userId);
+
+    assert.ok(receipt);
+
+    assert.throws(() => {
+      fixture.sqlite.prepare(`
+        UPDATE account_activation_tokens
+        SET token_digest = ?
+        WHERE token_id = ?
+      `).run("a".repeat(64), receipt.token_id);
+    }, /immutable/);
+
+    assert.throws(() => {
+      fixture.sqlite.prepare(`
+        DELETE FROM account_activation_tokens
+        WHERE token_id = ?
+      `).run(receipt.token_id);
+    }, /cannot be deleted/);
+
+    assert.throws(() => {
+      fixture.sqlite.prepare(`
+        UPDATE account_activation_receipts
+        SET actor_id = 'tampered'
+        WHERE token_id = ?
+      `).run(receipt.token_id);
+    }, /immutable/);
+
+    assert.throws(() => {
+      fixture.sqlite.prepare(`
+        DELETE FROM account_activation_receipts
+        WHERE token_id = ?
+      `).run(receipt.token_id);
+    }, /cannot be deleted/);
+
+    const receipts = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM account_activation_receipts
+    `).get();
+
+    assert.equal(receipts.total, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+
 test("An incorrect email does not issue an activation token", async () => {
   const fixture = await createFixture();
 
