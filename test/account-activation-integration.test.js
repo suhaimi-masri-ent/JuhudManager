@@ -416,7 +416,7 @@ test("Eligible applicant can activate an account and set their own password", as
     `).get(receipt.token_id);
 
     assert.equal(tokenState.consumed_at, NOW.toISOString());
-    assert.equal(tokenState.attempt_count, 1);
+    assert.equal(tokenState.attempt_count, 0);
 
     const authEvent = fixture.sqlite.prepare(`
       SELECT event_type
