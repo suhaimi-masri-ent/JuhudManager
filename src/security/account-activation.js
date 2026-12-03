@@ -473,10 +473,11 @@ export async function requestAccountActivation({
     );
   }
 
-  const rawToken = randomToken();
-  const digest = await tokenDigest(rawToken, tokenHmacSecret);
-
   const tokenId = id();
+  const rawToken = `${tokenId}.${randomToken()}`;
+  const tokenSecret = rawToken.slice(tokenId.length + 1);
+  const digest = await tokenDigest(tokenSecret, tokenHmacSecret);
+  
   const issuedAt = iso(now);
   const expiresAt = new Date(
     new Date(now).getTime() + TOKEN_TTL_MINUTES * 60 * 1000
@@ -596,17 +597,24 @@ export async function confirmAccountActivation({
     "Account activation rate-limit secret"
   );
 
-  if (
-    typeof token !== "string" ||
-    !/^[a-f0-9]{64}$/i.test(token)
-  ) {
+const tokenMatch =
+  typeof token === "string"
+    ? token.match(
+        /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([a-f0-9]{64})$/i
+      )
+    : null;
+
+  if (!tokenMatch) {
     throw new AppError(
       "INVALID_ACCOUNT_ACTIVATION_TOKEN",
       "Pautan aktivasi tidak sah atau telah tamat tempoh.",
       400
     );
   }
-
+  
+  const tokenId = tokenMatch[1];
+  const tokenSecret = tokenMatch[2];
+  
   if (typeof newPassword !== "string") {
     throw new AppError(
       "INVALID_NEW_PASSWORD",
@@ -644,11 +652,12 @@ export async function confirmAccountActivation({
     );
   }
 
-  const digest = await tokenDigest(token, tokenHmacSecret);
+  const digest = await tokenDigest(tokenSecret, tokenHmacSecret);
 
   const activation = await db.prepare(`
     SELECT
       token_id,
+      token_digest,
       case_id,
       individual_id,
       claim_id,
@@ -658,9 +667,9 @@ export async function confirmAccountActivation({
       consumed_at,
       revoked_at
     FROM account_activation_tokens
-    WHERE token_digest = ?
+    WHERE token_id = ?
     LIMIT 1
-  `).bind(digest).first();
+  `).bind(tokenId).first();
 
   if (
     !activation ||
