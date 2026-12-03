@@ -107,8 +107,8 @@ ON account_activation_rate_limits(updated_at);
 
 
 -- A receipt represents one successful activation transaction.
--- Password hashes are stored here only within the transaction;
--- the receipt is retained as an immutable completion record.
+-- It is retained as an immutable completion record.
+-- Password hashes are stored only in user_credentials.
 
 CREATE TABLE IF NOT EXISTS account_activation_receipts (
   token_id TEXT PRIMARY KEY NOT NULL,
