@@ -566,3 +566,52 @@ test("SQLite: concurrent reset requests allow only one success", async () => {
   }
 });
 
+test("SQLite: reset is rejected if account is disabled before transaction", async () => {
+  const db = new SQLiteD1Adapter();
+
+  try {
+    addAccount(db);
+    await addSentToken(db);
+
+    const guardedDb = {
+      prepare: (...args) => db.prepare(...args),
+
+      async batch(statements) {
+        db.sqlite.prepare(`
+          UPDATE user_accounts
+          SET account_status = 'DISABLED'
+          WHERE user_id = 'user-test-001'
+        `).run();
+
+        return db.batch(statements);
+      }
+    };
+
+    const result = await confirmPasswordReset({
+      ...createOptions(db),
+      db: guardedDb
+    });
+
+    assert.deepEqual(result, { success: false });
+
+    const credential = db.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = 'user-test-001'
+    `).get();
+
+    assert.equal(credential.credential_version, 1);
+
+    const token = db.sqlite.prepare(`
+      SELECT consumed_at
+      FROM password_reset_tokens
+      WHERE reset_token_id = 'reset-test-001'
+    `).get();
+
+    assert.equal(token.consumed_at, null);
+  } finally {
+    db.close();
+  }
+});
+
+
