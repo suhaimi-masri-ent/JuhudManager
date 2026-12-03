@@ -281,6 +281,32 @@ test("No token is issued when no eligible account is found", async () => {
   );
 });
 
+test("No token is issued for DISABLED account", async () => {
+  const db = new FakeD1({ accounts: [] });
+  let emailSent = false;
+
+  const result = await requestPasswordReset(
+    createRequestOptions({
+      db,
+      sendEmail: async () => {
+        emailSent = true;
+      }
+    })
+  );
+
+  assert.deepEqual(
+    result,
+    passwordResetServiceConfiguration.genericResponse
+  );
+
+  assert.equal(emailSent, false);
+
+  assert.equal(
+    findStatement(db, "INSERT INTO password_reset_tokens"),
+    undefined
+  );
+});
+
 test("No token is issued when identity resolves ambiguously", async () => {
   const db = new FakeD1({
     accounts: [
