@@ -43,26 +43,34 @@ class SQLiteD1Adapter {
   }
 
   prepare(sql) {
+    // Capture the database reference. The statement object's
+    // methods must not depend on their own `this.sqlite`.
+    const sqlite = this.sqlite;
+
     return {
       sql,
       bindings: [],
+
       bind(...bindings) {
         this.bindings = bindings;
         return this;
       },
+
       async first() {
-        return this.sqlite.prepare(sql).get(...this.bindings);
+        return sqlite.prepare(sql).get(...this.bindings);
       }
     };
   }
 
   batch(statements) {
+    const sqlite = this.sqlite;
+
     const operation = this.queue.then(() => {
-      this.sqlite.exec("BEGIN IMMEDIATE");
+      sqlite.exec("BEGIN IMMEDIATE");
 
       try {
         const results = statements.map(statement => {
-          const result = this.sqlite
+          const result = sqlite
             .prepare(statement.sql)
             .run(...statement.bindings);
 
@@ -72,10 +80,10 @@ class SQLiteD1Adapter {
           };
         });
 
-        this.sqlite.exec("COMMIT");
+        sqlite.exec("COMMIT");
         return results;
       } catch (error) {
-        this.sqlite.exec("ROLLBACK");
+        sqlite.exec("ROLLBACK");
         throw error;
       }
     });
