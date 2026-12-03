@@ -11,6 +11,10 @@ import {
 } from "../security/password-reset-confirm-service.js";
 
 import {
+  checkPasswordResetConfirmationRateLimit
+} from "../security/password-reset-confirm-rate-limiter.js";
+
+import {
   sendPasswordResetEmail
 } from "../email/brevo.js";
 
@@ -107,6 +111,31 @@ export function registerPasswordResetRoutes(router) {
           "Kata laluan mesti sekurang-kurangnya 12 aksara dan tidak melebihi had yang dibenarkan.",
           400
         );
+      }
+
+      const clientIp = request.headers.get("CF-Connecting-IP");
+
+      if (!clientIp) {
+        throw new AppError(
+          "TRUSTED_CLIENT_IP_UNAVAILABLE",
+          "Permintaan tidak dapat diproses buat masa ini.",
+          503
+        );
+      }
+
+      const rateLimit =
+        await checkPasswordResetConfirmationRateLimit({
+          db: env.DB,
+          token: body.token,
+          clientIp,
+          hmacSecret:
+            env.PASSWORD_RESET_RATE_LIMIT_HMAC_SECRET
+        });
+
+      if (!rateLimit.allowed) {
+        return jsonResponse({
+          success: false
+        });
       }
 
       const result = await confirmPasswordReset({
