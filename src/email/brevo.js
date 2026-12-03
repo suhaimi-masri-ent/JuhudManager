@@ -153,3 +153,103 @@ export async function sendRegistrationEmailOtp({
   return { accepted: true };
 }
 
+
+export async function sendAccountActivationEmail({
+  apiKey,
+  fromEmail,
+  fromName = "JuhudManager",
+  to,
+  activationUrl,
+  expiresInMinutes = 30
+}) {
+  if (
+    typeof apiKey !== "string" ||
+    apiKey.trim().length === 0 ||
+    typeof fromEmail !== "string" ||
+    fromEmail.trim().length === 0 ||
+    typeof to !== "string" ||
+    to.trim().length === 0 ||
+    typeof activationUrl !== "string" ||
+    activationUrl.trim().length === 0
+  ) {
+    throw new TypeError(
+      "Account activation email configuration is incomplete."
+    );
+  }
+
+  const parsedUrl = new URL(activationUrl);
+
+  if (
+    parsedUrl.protocol !== "https:" ||
+    !parsedUrl.searchParams.has("token")
+  ) {
+    throw new TypeError(
+      "Account activation URL must use HTTPS and contain a token."
+    );
+  }
+
+  const safeUrl = parsedUrl.toString()
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
+  const response = await fetch(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        sender: {
+          name: fromName,
+          email: fromEmail
+        },
+        to: [{ email: to }],
+        subject: "Aktivasi Akaun JuhudManager",
+        htmlContent: `
+          <p>Assalamualaikum,</p>
+          <p>
+            Pendaftaran JuhudManager anda telah diluluskan.
+            Sila aktifkan akaun dan tetapkan kata laluan sendiri
+            melalui pautan berikut:
+          </p>
+          <p>
+            <a href="${safeUrl}">Aktifkan Akaun JuhudManager</a>
+          </p>
+          <p>Pautan ini sah selama ${expiresInMinutes} minit.</p>
+          <p>
+            Jangan kongsi pautan ini dengan sesiapa.
+            Jika anda tidak membuat permintaan ini, abaikan e-mel ini.
+          </p>
+          <p>JuhudManager</p>
+        `,
+        textContent: [
+          "Assalamualaikum,",
+          "",
+          "Pendaftaran JuhudManager anda telah diluluskan.",
+          "Gunakan pautan berikut untuk mengaktifkan akaun dan menetapkan kata laluan:",
+          "",
+          parsedUrl.toString(),
+          "",
+          `Pautan ini sah selama ${expiresInMinutes} minit.`,
+          "Jangan kongsi pautan ini dengan sesiapa.",
+          "Jika anda tidak membuat permintaan ini, abaikan e-mel ini.",
+          "",
+          "JuhudManager"
+        ].join("\n")
+      }),
+      signal: AbortSignal.timeout(10000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Account activation email delivery failed.");
+  }
+
+  return { accepted: true };
+}
+
