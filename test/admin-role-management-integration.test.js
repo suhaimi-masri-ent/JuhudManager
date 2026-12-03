@@ -105,17 +105,19 @@ async function createFixture() {
     ["disabled-1", "DISABLED"]
   ];
 
-  for (const [userId, status] of users) {
-    sqlite.prepare(`
-      INSERT INTO user_accounts (
-        user_id,
-        account_status,
-        created_by,
-        updated_by
-      )
-      VALUES (?, ?, 'integration-test', 'integration-test')
-    `).run(userId, status);
+for (const [userId, status] of users) {
+  sqlite.prepare(`
+    INSERT INTO user_accounts (
+      user_id,
+      account_status,
+      created_by,
+      updated_by
+    )
+    VALUES (?, ?, 'integration-test', 'integration-test')
+  `).run(userId, status);
 
+  // DISABLED accounts must not receive credentials.
+  if (status !== "DISABLED") {
     sqlite.prepare(`
       INSERT INTO user_credentials (
         credential_id,
@@ -130,7 +132,7 @@ async function createFixture() {
       VALUES (?, ?, ?, 'ARGON2ID', '{}', 1, 'test', 'test')
     `).run(`credential-${userId}`, userId, "x".repeat(32));
   }
-
+}
   sqlite.prepare(`
     INSERT INTO admin_role_assignments (
       assignment_id,
