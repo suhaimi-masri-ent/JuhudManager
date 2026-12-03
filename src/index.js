@@ -2,6 +2,7 @@
 import { AppError } from "./core/errors.js";
 import { jsonResponse } from "./core/http.js";
 import { createRouter } from "./core/router.js";
+import { registerPasswordResetRoutes } from "./routes/password-reset-routes.js";
 
 const router = createRouter();
 
@@ -28,6 +29,8 @@ router.add("GET", "/health", async ({ env }) => {
     }, 503);
   }
 });
+
+registerPasswordResetRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
