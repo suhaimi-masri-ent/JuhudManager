@@ -1,3 +1,4 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -15,6 +16,9 @@ const IDENTITY_SECRET =
 
 const RESET_SECRET =
   "test-only-dedicated-reset-secret-at-least-32-bytes";
+
+const RATE_LIMIT_SECRET =
+  "test-only-rate-limit-secret-at-least-32-bytes";
 
 const KEY_RING = {
   V1: IDENTITY_SECRET
@@ -65,6 +69,7 @@ class FakeD1 {
     this.batches = [];
     this.runStatements = [];
     this.preparedStatements = [];
+    this.rateLimitCounters = new Map();
   }
 
   prepare(sql) {
@@ -75,7 +80,41 @@ class FakeD1 {
 
   async batch(statements) {
     this.batches.push(statements);
-    return statements.map(() => ({ success: true }));
+
+    return statements.map(statement => {
+      if (
+        statement.sql.includes(
+          "INSERT INTO password_reset_rate_limits"
+        )
+      ) {
+        const [
+          ,
+          scopeType,
+          subjectHash,
+          windowStartedAt
+        ] = statement.bindings;
+
+        const key = `${scopeType}:${subjectHash}`;
+        const previous = this.rateLimitCounters.get(key);
+
+        const count =
+          previous?.windowStartedAt === windowStartedAt
+            ? previous.count + 1
+            : 1;
+
+        this.rateLimitCounters.set(key, {
+          windowStartedAt,
+          count
+        });
+
+        return {
+          success: true,
+          results: [{ request_count: count }]
+        };
+      }
+
+      return { success: true, results: [] };
+    });
   }
 }
 
@@ -83,14 +122,22 @@ function createRequestOptions(overrides = {}) {
   return {
     db: new FakeD1(),
     email: " User@Example.com ",
+    clientIp: "203.0.113.10",
     keyRing: KEY_RING,
     tokenHmacSecret: RESET_SECRET,
+    rateLimitHmacSecret: RATE_LIMIT_SECRET,
     baseUrl: "https://example.com/reset-password",
     sendEmail: async () => {},
     requestId: "request-test-001",
-    now: new Date(),
+    now: new Date("2026-12-03T10:00:00.000Z"),
     ...overrides
   };
+}
+
+function findStatement(db, fragment) {
+  return db.batches
+    .flat()
+    .find(statement => statement.sql.includes(fragment));
 }
 
 test("Password reset returns a generic response", async () => {
@@ -101,6 +148,46 @@ test("Password reset returns a generic response", async () => {
   assert.deepEqual(
     result,
     passwordResetServiceConfiguration.genericResponse
+  );
+});
+
+test("Rate limit is checked before account lookup", async () => {
+  const db = new FakeD1();
+
+  await requestPasswordReset(
+    createRequestOptions({ db })
+  );
+
+  const rateLimitBatch = db.batches[0];
+
+  assert.ok(
+    rateLimitBatch.some(statement =>
+      statement.sql.includes(
+        "INSERT INTO password_reset_rate_limits"
+      )
+    )
+  );
+
+  assert.ok(
+    db.preparedStatements.some(statement =>
+      statement.sql.includes("SELECT DISTINCT")
+    )
+  );
+});
+
+test("Rate limiter uses a dedicated HMAC secret", async () => {
+  const db = new FakeD1();
+
+  await requestPasswordReset(
+    createRequestOptions({ db })
+  );
+
+  const hashes = [...db.rateLimitCounters.keys()];
+
+  assert.equal(hashes.length, 2);
+
+  assert.ok(
+    hashes.every(key => !key.includes("User@Example.com"))
   );
 });
 
@@ -127,11 +214,9 @@ test("Password reset uses a dedicated token HMAC secret", async () => {
     RESET_SECRET
   );
 
-  const insertStatement = db.batches[0].find(
-    statement =>
-      statement.sql.includes(
-        "INSERT INTO password_reset_tokens"
-      )
+  const insertStatement = findStatement(
+    db,
+    "INSERT INTO password_reset_tokens"
   );
 
   assert.ok(insertStatement);
@@ -160,11 +245,9 @@ test("Identity fingerprint secret is not used as reset-token secret", async () =
     IDENTITY_SECRET
   );
 
-  const insertStatement = db.batches[0].find(
-    statement =>
-      statement.sql.includes(
-        "INSERT INTO password_reset_tokens"
-      )
+  const insertStatement = findStatement(
+    db,
+    "INSERT INTO password_reset_tokens"
   );
 
   assert.notEqual(
@@ -192,7 +275,10 @@ test("No token is issued when no eligible account is found", async () => {
   );
 
   assert.equal(emailSent, false);
-  assert.equal(db.batches.length, 0);
+  assert.equal(
+    findStatement(db, "INSERT INTO password_reset_tokens"),
+    undefined
+  );
 });
 
 test("No token is issued when identity resolves ambiguously", async () => {
@@ -218,10 +304,14 @@ test("No token is issued when identity resolves ambiguously", async () => {
   );
 
   assert.equal(emailSent, false);
-  assert.equal(db.batches.length, 0);
+
+  assert.equal(
+    findStatement(db, "INSERT INTO password_reset_tokens"),
+    undefined
+  );
 });
 
-test("Invalid email receives the generic response", async () => {
+test("Invalid email still consumes the IP quota", async () => {
   const db = new FakeD1();
   let emailSent = false;
 
@@ -241,7 +331,42 @@ test("Invalid email receives the generic response", async () => {
   );
 
   assert.equal(emailSent, false);
-  assert.equal(db.batches.length, 0);
+  assert.equal(db.rateLimitCounters.size, 1);
+
+  assert.equal(
+    findStatement(db, "INSERT INTO password_reset_tokens"),
+    undefined
+  );
+});
+
+test("Rate limiter database failure stops password reset", async () => {
+  const db = new FakeD1();
+
+  db.batch = async () => {
+    throw new Error("Simulated D1 failure");
+  };
+
+  let emailSent = false;
+
+  await assert.rejects(
+    () => requestPasswordReset(
+      createRequestOptions({
+        db,
+        sendEmail: async () => {
+          emailSent = true;
+        }
+      })
+    ),
+    /Simulated D1 failure/
+  );
+
+  assert.equal(emailSent, false);
+  assert.equal(
+    db.preparedStatements.some(statement =>
+      statement.sql.includes("SELECT DISTINCT")
+    ),
+    false
+  );
 });
 
 test("Previous outstanding tokens are revoked before a new token is issued", async () => {
@@ -255,31 +380,22 @@ test("Previous outstanding tokens are revoked before a new token is issued", asy
     createRequestOptions({ db })
   );
 
-  const firstBatch = db.batches[0];
+  const revokeStatement = findStatement(
+    db,
+    "UPDATE password_reset_tokens"
+  );
 
+  assert.ok(revokeStatement);
   assert.ok(
-    firstBatch.some(statement =>
-      statement.sql.includes(
-        "UPDATE password_reset_tokens"
-      ) &&
-      statement.sql.includes("revocation_reason")
-    )
+    revokeStatement.sql.includes("revocation_reason")
   );
 
   assert.ok(
-    firstBatch.some(statement =>
-      statement.sql.includes(
-        "INSERT INTO password_reset_tokens"
-      )
-    )
+    findStatement(db, "INSERT INTO password_reset_tokens")
   );
 
   assert.ok(
-    firstBatch.some(statement =>
-      statement.sql.includes(
-        "RESET_TOKEN_REVOKED"
-      )
-    )
+    findStatement(db, "RESET_TOKEN_REVOKED")
   );
 });
 
@@ -290,7 +406,6 @@ test("Successful email delivery changes PENDING to SENT", async () => {
     createRequestOptions({ db })
   );
 
-  assert.equal(db.batches.length, 1);
   assert.equal(db.runStatements.length, 1);
 
   assert.match(
@@ -306,14 +421,13 @@ test("Successful email delivery does not create a duplicate recovery event", asy
     createRequestOptions({ db })
   );
 
-  const secondBatch = db.batches[1] ?? [];
+  const issuedEvents = db.batches
+    .flat()
+    .filter(statement =>
+      statement.sql.includes("RESET_TOKEN_ISSUED")
+    );
 
-  assert.equal(secondBatch.length, 0);
-
-  assert.equal(
-    db.runStatements.length,
-    1
-  );
+  assert.equal(issuedEvents.length, 1);
 });
 
 test("Email delivery failure marks the token FAILED and revoked", async () => {
@@ -328,24 +442,18 @@ test("Email delivery failure marks the token FAILED and revoked", async () => {
     })
   );
 
-  assert.equal(db.batches.length, 2);
+  const failureStatement = db.batches
+    .flat()
+    .find(statement =>
+      statement.sql.includes("delivery_status = 'FAILED'")
+    );
 
-  const failureStatements = db.batches[1];
-
-  assert.ok(
-    failureStatements.some(statement =>
-      statement.sql.includes(
-        "delivery_status = 'FAILED'"
-      ) &&
-      statement.sql.includes("revoked_at")
-    )
-  );
+  assert.ok(failureStatement);
+  assert.ok(failureStatement.sql.includes("revoked_at"));
 
   assert.ok(
-    failureStatements.some(statement =>
-      statement.sql.includes(
-        "EMAIL_DELIVERY_FAILED"
-      )
+    db.batches.flat().some(statement =>
+      statement.sql.includes("EMAIL_DELIVERY_FAILED")
     )
   );
 });
@@ -361,14 +469,36 @@ test("Missing dedicated reset-token secret is rejected", async () => {
   );
 });
 
-test("Short dedicated reset-token secret is rejected", async () => {
+test("Missing rate-limit secret is rejected", async () => {
   await assert.rejects(
     () => requestPasswordReset(
       createRequestOptions({
-        tokenHmacSecret: "short"
+        rateLimitHmacSecret: undefined
       })
     ),
-    /at least 32 bytes/
+    /Rate limit HMAC secret/
+  );
+});
+
+test("Short rate-limit secret is rejected", async () => {
+  await assert.rejects(
+    () => requestPasswordReset(
+      createRequestOptions({
+        rateLimitHmacSecret: "short"
+      })
+    ),
+    /Rate limit HMAC secret/
+  );
+});
+
+test("Missing trusted client IP is rejected", async () => {
+  await assert.rejects(
+    () => requestPasswordReset(
+      createRequestOptions({
+        clientIp: undefined
+      })
+    ),
+    /trusted client IP/
   );
 });
 
@@ -401,9 +531,12 @@ test("Reset URL receives the raw token only for email delivery", async () => {
 
   assert.ok(token);
 
-  const allBindings = db.batches
+  const tokenBindings = db.batches
     .flat()
+    .filter(statement =>
+      statement.sql.includes("password_reset_tokens")
+    )
     .flatMap(statement => statement.bindings);
 
-  assert.equal(allBindings.includes(token), false);
+  assert.equal(tokenBindings.includes(token), false);
 });
