@@ -31,7 +31,10 @@ function changes(result) {
 }
 
 function retryAt(now, attemptCount) {
-  const delays = [1, 5, 25, 60];
+  // All five attempts are scheduled within 26 minutes.
+  // This stays inside Brevo's 30-minute idempotency window
+  // when the delivery worker runs on schedule.
+  const delays = [1, 5, 10, 10];
   const minutes = delays[Math.min(attemptCount - 1, delays.length - 1)];
 
   return new Date(
@@ -519,6 +522,7 @@ export async function processRegistrationNotificationBatch({
 
     try {
       await sendEmail({
+        notificationId: claim.notificationId,
         to: recipient,
         notificationType: notification.notification_type,
         reason: payload.reason || null,
