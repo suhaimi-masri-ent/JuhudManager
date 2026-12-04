@@ -27,7 +27,8 @@ import {
   registerRegistrationCreationRoutes
 } from "./routes/registration-creation-routes.js";
 import {
-  registerRegistrationNotificationRoutes
+  registerRegistrationNotificationRoutes,
+  runRegistrationNotificationDelivery
 } from "./routes/registration-notification-routes.js";
 
 
@@ -219,6 +220,27 @@ export default {
       });
     } catch (error) {
       return errorResponse(error, requestId, corsHeaders);
+    }
+  },
+
+  async scheduled(controller, env) {
+    try {
+      const result =
+        await runRegistrationNotificationDelivery(env);
+
+      console.log("Scheduled notification delivery completed", {
+        cron: controller.cron,
+        scheduledTime: controller.scheduledTime,
+        ...result
+      });
+    } catch (error) {
+      console.error("Scheduled notification delivery failed", {
+        cron: controller.cron,
+        scheduledTime: controller.scheduledTime,
+        message: error instanceof Error
+          ? error.message
+          : "Unknown error"
+      });
     }
   }
 };
