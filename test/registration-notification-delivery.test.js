@@ -278,20 +278,22 @@ test("Unverified email identity is never sent a decision email", async () => {
       }
     });
 
-    assert.equal(result.failed, 1);
+    assert.equal(result.cancelled, 1);
+    assert.equal(result.failed, 0);
     assert.equal(sendCount, 0);
 
     const saved = fixture.sqlite.prepare(`
-      SELECT delivery_status, last_error
+      SELECT delivery_status, last_error, next_attempt_at
       FROM registration_notification_outbox
       WHERE notification_id = 'notification-1'
     `).get();
 
-    assert.equal(saved.delivery_status, "FAILED");
+    assert.equal(saved.delivery_status, "CANCELLED");
     assert.equal(
       saved.last_error,
       "VERIFIED_EMAIL_RECIPIENT_UNAVAILABLE"
     );
+    assert.equal(saved.next_attempt_at, null);
   } finally {
     fixture.sqlite.close();
   }
