@@ -1,3 +1,4 @@
+
 import { AppError } from "../core/errors.js";
 import { jsonResponse, readJsonObject } from "../core/http.js";
 
@@ -5,6 +6,10 @@ import {
   requestRegistrationEmailOtp,
   confirmRegistrationEmailOtp
 } from "../security/registration-email-otp.js";
+
+import {
+  encryptRegistrationEmail
+} from "../security/registration-email-encryption.js";
 
 import {
   sendRegistrationEmailOtp
@@ -55,15 +60,56 @@ export function registerRegistrationEmailOtpRoutes(router) {
         rateLimitHmacSecret:
           env.REGISTRATION_EMAIL_OTP_RATE_LIMIT_HMAC_SECRET,
         requestId,
-        sendEmail: ({ to, otp, expiresInMinutes }) =>
-          sendRegistrationEmailOtp({
+        sendEmail: async ({ to, otp, expiresInMinutes }) => {
+          const challenge = await env.DB.prepare(`
+            SELECT claim_id
+            FROM registration_email_otp_challenges
+            WHERE case_id = ?
+            ORDER BY issued_at DESC
+            LIMIT 1
+          `).bind(body.caseId).first();
+
+          if (!challenge?.claim_id) {
+            throw new Error("Registration OTP claim was not found.");
+          }
+
+          const encrypted = await encryptRegistrationEmail({
+            email: to,
+            caseId: body.caseId,
+            claimId: challenge.claim_id,
+            key: env.REGISTRATION_EMAIL_ENCRYPTION_KEY_V1
+          });
+
+          await env.DB.prepare(`
+            INSERT OR IGNORE INTO registration_email_contacts (
+              contact_id,
+              case_id,
+              claim_id,
+              encryption_algorithm,
+              key_version,
+              nonce,
+              ciphertext
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).bind(
+            crypto.randomUUID(),
+            body.caseId,
+            challenge.claim_id,
+            encrypted.encryptionAlgorithm,
+            encrypted.keyVersion,
+            encrypted.nonce,
+            encrypted.ciphertext
+          ).run();
+
+          await sendRegistrationEmailOtp({
             apiKey: env.BREVO_API_KEY,
             fromEmail: env.BREVO_FROM_EMAIL,
             fromName: env.BREVO_FROM_NAME || "JuhudManager",
             to,
             otp,
             expiresInMinutes
-          })
+          });
+        }
       });
 
       return jsonResponse(result);
