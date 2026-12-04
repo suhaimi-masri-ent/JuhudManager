@@ -1,4 +1,3 @@
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -130,15 +129,17 @@ async function createFixture({
   sqlite.prepare(`
     INSERT INTO identity_claims (
       claim_id, individual_id, identity_type,
-      issuer_scope, claim_status, verified_at,
-      created_by, updated_by
+      issuer_scope, claim_status, reserved_at,
+      expires_at, verified_at, created_by, updated_by
     )
     VALUES (
       'claim-1', 'individual-1', 'LOGIN_EMAIL',
-      'GLOBAL', ?, ?, 'test', 'test'
+      'GLOBAL', ?, ?, ?, ?, 'test', 'test'
     )
   `).run(
     verified ? "VERIFIED" : "RESERVED",
+    NOW,
+    new Date(Date.parse(NOW) + 15 * 60_000).toISOString(),
     verified ? NOW : null
   );
 
