@@ -709,7 +709,9 @@ export async function requestRegistrationEmailOtp({
     await sendEmail({
       to: normalizedEmail,
       otp,
-      expiresInMinutes: OTP_TTL_MINUTES
+      expiresInMinutes: OTP_TTL_MINUTES,
+      challengeId,
+      claimId
     });
   } catch {
     const failedAt = timestamp(new Date());
