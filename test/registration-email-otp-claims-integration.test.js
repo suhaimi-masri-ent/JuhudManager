@@ -9,6 +9,11 @@ import {
 } from "../src/security/registration-email-otp-claims.js";
 
 import {
+  confirmRegistrationEmailOtp,
+  createOtpDigest
+} from "../src/security/registration-email-otp.js";
+
+import {
   createLoginEmailFingerprints
 } from "../src/security/identity-fingerprint.js";
 
@@ -274,11 +279,13 @@ async function createFixture() {
   return {
     sqlite,
     db,
+    caseA,
     caseB,
     individualB,
     claimId,
     oldLinkId,
     retryAt,
+    baseTime,
     fingerprints
   };
 }
@@ -405,3 +412,118 @@ test(
     }
   }
 );
+
+test(
+  "Expired OTP is rejected while email reservation remains active",
+  async () => {
+    const fixture = await createFixture();
+
+    try {
+      const {
+        sqlite,
+        db,
+        caseA,
+        claimId,
+        baseTime
+      } = fixture;
+
+      const otp = "482731";
+
+      const issuedAt = new Date(
+        baseTime + 60 * 1000
+      );
+
+      const expiresAt = new Date(
+        baseTime + 6 * 60 * 1000
+      );
+
+      const verificationNow = new Date(
+        baseTime + 7 * 60 * 1000
+      );
+
+      const challengeId = "expired-otp-challenge";
+
+      const otpDigest = await createOtpDigest(
+        otp,
+        IDENTITY_SECRET
+      );
+
+      sqlite.prepare(`
+        INSERT INTO registration_email_otp_challenges (
+          challenge_id,
+          case_id,
+          claim_id,
+          otp_digest,
+          issued_at,
+          expires_at,
+          resend_after,
+          attempt_count,
+          delivery_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'SENT')
+      `).run(
+        challengeId,
+        caseA,
+        claimId,
+        otpDigest,
+        issuedAt.toISOString(),
+        expiresAt.toISOString(),
+        new Date(
+          issuedAt.getTime() + 60 * 1000
+        ).toISOString()
+      );
+
+      await assert.rejects(
+        () => confirmRegistrationEmailOtp({
+          db,
+          caseId: caseA,
+          otp,
+          clientIp: "203.0.113.10",
+          otpHmacSecret: IDENTITY_SECRET,
+          rateLimitHmacSecret: IDENTITY_SECRET,
+          journeyAccessHmacSecret: IDENTITY_SECRET,
+          requestId: "request-expired-otp-test",
+          now: verificationNow
+        }),
+        error =>
+          error.code === "REGISTRATION_OTP_NOT_VALID"
+      );
+
+      const challenge = sqlite.prepare(`
+        SELECT
+          attempt_count,
+          consumed_at,
+          invalidated_at
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+      `).get(challengeId);
+
+      assert.equal(challenge.attempt_count, 0);
+      assert.equal(challenge.consumed_at, null);
+      assert.equal(challenge.invalidated_at, null);
+
+      const claim = sqlite.prepare(`
+        SELECT claim_status, expires_at
+        FROM identity_claims
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(claim.claim_status, "RESERVED");
+      assert.ok(
+        new Date(claim.expires_at).getTime() >
+        verificationNow.getTime()
+      );
+
+      const verificationCount = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_verifications
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(verificationCount.total, 0);
+    } finally {
+      fixture.sqlite.close();
+    }
+  }
+);
+
