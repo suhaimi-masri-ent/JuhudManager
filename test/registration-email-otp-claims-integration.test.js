@@ -642,7 +642,9 @@ test(
           rateLimitHmacSecret: IDENTITY_SECRET,
           journeyAccessHmacSecret: IDENTITY_SECRET,
           requestId: "correct-otp-after-lockout",
-          now: verificationNow
+          now: new Date(
+            verificationNow.getTime() + 16 * 60 * 1000
+          )
         }),
         error =>
           error.code === "REGISTRATION_OTP_NOT_VALID"
