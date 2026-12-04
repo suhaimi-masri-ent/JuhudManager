@@ -17,7 +17,9 @@ import {
 import {
   registerAccountActivationRoutes
 } from "./routes/account-activation-routes.js";
-
+import {
+  registerRegistrationWizardRoutes
+} from "./routes/registration-wizard-routes.js";
 
 
 const router = createRouter();
@@ -51,6 +53,8 @@ registerRegistrationIdentityVerificationRoutes(router);
 registerRegistrationReviewRoutes(router);
 registerRegistrationEmailOtpRoutes(router);
 registerAccountActivationRoutes(router);
+registerRegistrationWizardRoutes(router);
+
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = ["content-type", "authorization"];
