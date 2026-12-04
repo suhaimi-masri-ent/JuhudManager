@@ -1,4 +1,3 @@
-
 import { AppError } from "../core/errors.js";
 import { jsonResponse, readJsonObject } from "../core/http.js";
 
