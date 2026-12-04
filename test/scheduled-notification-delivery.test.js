@@ -1,3 +1,4 @@
+
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -32,9 +33,27 @@ test("scheduled notification delivery handles configuration failure safely", asy
   }
 });
 
-test("scheduled notification delivery does not require an HTTP service secret", async () => {
+test("scheduled notification delivery reaches D1 without HTTP service secret", async () => {
   const originalError = console.error;
   const logged = [];
+
+  const dbReached = new Error("SCHEDULED_D1_REACHED");
+
+  const fakeDb = {
+    prepare() {
+      return {
+        bind() {
+          return this;
+        },
+        async all() {
+          throw dbReached;
+        }
+      };
+    },
+    async batch() {
+      throw new Error("Unexpected batch call");
+    }
+  };
 
   console.error = (...args) => {
     logged.push(args);
@@ -47,7 +66,10 @@ test("scheduled notification delivery does not require an HTTP service secret", 
         scheduledTime: Date.parse("2026-12-04T00:00:00.000Z")
       },
       {
-        REGISTRATION_NOTIFICATION_SERVICE_SECRET: undefined
+        DB: fakeDb,
+        BREVO_API_KEY: "test-api-key",
+        BREVO_FROM_EMAIL: "noreply@example.com",
+        REGISTRATION_EMAIL_ENCRYPTION_KEY_V1: "A".repeat(43)
       }
     );
 
@@ -57,9 +79,9 @@ test("scheduled notification delivery does not require an HTTP service secret", 
       "Scheduled notification delivery failed"
     );
 
-    assert.notEqual(
+    assert.equal(
       logged[0][1]?.message,
-      "Konfigurasi perkhidmatan notifikasi tidak tersedia."
+      "SCHEDULED_D1_REACHED"
     );
   } finally {
     console.error = originalError;
