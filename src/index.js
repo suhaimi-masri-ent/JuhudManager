@@ -26,6 +26,9 @@ import {
 import {
   registerRegistrationCreationRoutes
 } from "./routes/registration-creation-routes.js";
+import {
+  registerRegistrationNotificationRoutes
+} from "./routes/registration-notification-routes.js";
 
 
 const router = createRouter();
@@ -62,6 +65,7 @@ registerAccountActivationRoutes(router);
 registerRegistrationWizardRoutes(router);
 registerRegistrationAssistanceRoutes(router);
 registerRegistrationCreationRoutes(router);
+registerRegistrationNotificationRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
 const ALLOWED_HEADERS = [
