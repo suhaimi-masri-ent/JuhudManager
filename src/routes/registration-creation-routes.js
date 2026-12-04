@@ -26,6 +26,7 @@ export function registerRegistrationCreationRoutes(router) {
       }
 
       const clientIp = request.headers.get("CF-Connecting-IP");
+      const idempotencyKey = request.headers.get("Idempotency-Key");
 
       if (!clientIp) {
         throw new AppError(
@@ -40,6 +41,7 @@ export function registerRegistrationCreationRoutes(router) {
         registrationMethod: body.registrationMethod,
         issuingCountryCode: body.issuingCountryCode,
         clientIp,
+        idempotencyKey,
         rateLimitHmacSecret:
           env.REGISTRATION_CREATION_RATE_LIMIT_HMAC_SECRET,
         requestId
