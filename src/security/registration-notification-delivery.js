@@ -237,7 +237,6 @@ async function claimNextNotification(db, now) {
     MAX_ATTEMPTS,
     now,
     now,
-    now,
     now
   ).run();
 
