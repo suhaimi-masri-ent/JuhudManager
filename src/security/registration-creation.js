@@ -3,16 +3,20 @@ import { AppError } from "../core/errors.js";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_REQUESTS = 5;
+const IDEMPOTENCY_SCOPE = "PUBLIC_REGISTRATION";
+const IDEMPOTENCY_OPERATION = "REGISTRATION_CREATE";
 
-function newId() {
+function id() {
   return crypto.randomUUID();
 }
 
-function toIso(value) {
+function iso(value) {
   const date = value instanceof Date ? value : new Date(value);
+
   if (!Number.isFinite(date.getTime())) {
     throw new TypeError("Invalid registration creation timestamp.");
   }
+
   return date.toISOString();
 }
 
@@ -29,12 +33,12 @@ function requireSecret(secret) {
   }
 }
 
-function validateIp(ip) {
+function validateIp(value) {
   if (
-    typeof ip !== "string" ||
-    !ip.trim() ||
-    ip.length > 128 ||
-    /[\s,;]/.test(ip)
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > 128 ||
+    /[\s,;]/.test(value)
   ) {
     throw new AppError(
       "TRUSTED_CLIENT_IP_UNAVAILABLE",
@@ -42,10 +46,26 @@ function validateIp(ip) {
       503
     );
   }
-  return ip.toLowerCase();
+
+  return value.toLowerCase();
 }
 
-async function fingerprintIp(ip, secret) {
+function validateIdempotencyKey(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z0-9._~-]{16,128}$/.test(value)
+  ) {
+    throw new AppError(
+      "IDEMPOTENCY_KEY_REQUIRED",
+      "Idempotency-Key yang sah diperlukan untuk permintaan ini.",
+      400
+    );
+  }
+
+  return value;
+}
+
+async function hmac(secret, purpose, value) {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -54,75 +74,17 @@ async function fingerprintIp(ip, secret) {
     ["sign"]
   );
 
-  const digest = await crypto.subtle.sign(
+  const result = await crypto.subtle.sign(
     "HMAC",
     key,
     new TextEncoder().encode(
-      `JUHUDMANAGER:REGISTRATION_CREATION_IP:${ip}`
+      `JUHUDMANAGER:${purpose}:${value}`
     )
   );
 
-  return Array.from(new Uint8Array(digest))
+  return Array.from(new Uint8Array(result))
     .map(byte => byte.toString(16).padStart(2, "0"))
     .join("");
-}
-
-async function enforceRateLimit({
-  db,
-  ip,
-  secret,
-  now
-}) {
-  const fingerprint = await fingerprintIp(ip, secret);
-  const currentTime = toIso(now);
-  const windowStart = new Date(
-    new Date(currentTime).getTime() - WINDOW_MS
-  ).toISOString();
-
-  const row = await db.prepare(`
-    INSERT INTO registration_creation_rate_limits (
-      ip_fingerprint,
-      window_started_at,
-      request_count,
-      updated_at
-    )
-    VALUES (?, ?, 1, ?)
-    ON CONFLICT(ip_fingerprint) DO UPDATE SET
-      request_count = CASE
-        WHEN registration_creation_rate_limits.window_started_at <= ?
-        THEN 1
-        ELSE registration_creation_rate_limits.request_count + 1
-      END,
-      window_started_at = CASE
-        WHEN registration_creation_rate_limits.window_started_at <= ?
-        THEN excluded.window_started_at
-        ELSE registration_creation_rate_limits.window_started_at
-      END,
-      updated_at = excluded.updated_at
-    RETURNING request_count
-  `).bind(
-    fingerprint,
-    currentTime,
-    currentTime,
-    windowStart,
-    windowStart
-  ).first();
-
-  await db.prepare(`
-    DELETE FROM registration_creation_rate_limits
-    WHERE updated_at < ?
-  `).bind(
-    new Date(new Date(currentTime).getTime() - 24 * 60 * 60 * 1000)
-      .toISOString()
-  ).run();
-
-  if (!row || row.request_count > MAX_REQUESTS) {
-    throw new AppError(
-      "REGISTRATION_CREATION_RATE_LIMITED",
-      "Terlalu banyak permintaan pendaftaran. Cuba semula selepas 15 minit.",
-      429
-    );
-  }
 }
 
 function validateInput(registrationMethod, issuingCountryCode) {
@@ -135,13 +97,18 @@ function validateInput(registrationMethod, issuingCountryCode) {
   }
 
   if (registrationMethod === "METHOD_A") {
-    if (issuingCountryCode !== undefined && issuingCountryCode !== null) {
+    if (
+      issuingCountryCode !== undefined &&
+      issuingCountryCode !== null &&
+      issuingCountryCode !== ""
+    ) {
       throw new AppError(
         "UNEXPECTED_ISSUING_COUNTRY",
         "Method A tidak memerlukan negara pengeluar.",
         400
       );
     }
+
     return null;
   }
 
@@ -159,20 +126,118 @@ function validateInput(registrationMethod, issuingCountryCode) {
   return issuingCountryCode.trim().toUpperCase();
 }
 
+function validateDb(db) {
+  if (
+    !db ||
+    typeof db.prepare !== "function" ||
+    typeof db.batch !== "function"
+  ) {
+    throw new TypeError("A Cloudflare D1 database binding is required.");
+  }
+}
+
+async function findIdempotencyRecord(db, keyHash) {
+  return db.prepare(`
+    SELECT
+      request_hash,
+      execution_status,
+      response_status,
+      response_body_json
+    FROM idempotency_records
+    WHERE scope_type = 'ANONYMOUS'
+      AND scope_id = ?
+      AND operation = ?
+      AND key_hash = ?
+    LIMIT 1
+  `).bind(
+    IDEMPOTENCY_SCOPE,
+    IDEMPOTENCY_OPERATION,
+    keyHash
+  ).first();
+}
+
+function replayOrReject(record, requestHash) {
+  if (record.request_hash !== requestHash) {
+    throw new AppError(
+      "IDEMPOTENCY_KEY_REUSED",
+      "Idempotency-Key ini telah digunakan untuk permintaan yang berbeza.",
+      409
+    );
+  }
+
+  if (record.execution_status !== "COMPLETED") {
+    throw new AppError(
+      "REGISTRATION_CREATION_IN_PROGRESS",
+      "Permintaan terdahulu masih diproses. Cuba semula menggunakan kunci yang sama.",
+      409
+    );
+  }
+
+  return JSON.parse(record.response_body_json);
+}
+
+async function enforceRateLimitInTransaction({
+  db,
+  ipFingerprint,
+  now
+}) {
+  const currentTime = iso(now);
+  const windowStart = new Date(
+    new Date(currentTime).getTime() - WINDOW_MS
+  ).toISOString();
+
+  return db.prepare(`
+    INSERT INTO registration_creation_rate_limits (
+      ip_fingerprint,
+      window_started_at,
+      request_count,
+      updated_at
+    )
+    VALUES (?, ?, 1, ?)
+
+    ON CONFLICT(ip_fingerprint) DO UPDATE SET
+      request_count = CASE
+        WHEN registration_creation_rate_limits.window_started_at <= ?
+        THEN 1
+        ELSE registration_creation_rate_limits.request_count + 1
+      END,
+      window_started_at = CASE
+        WHEN registration_creation_rate_limits.window_started_at <= ?
+        THEN excluded.window_started_at
+        ELSE registration_creation_rate_limits.window_started_at
+      END,
+      updated_at = excluded.updated_at
+  `).bind(
+    ipFingerprint,
+    currentTime,
+    currentTime,
+    windowStart,
+    windowStart
+  );
+}
+
+async function rateLimitHasBeenReached(db, ipFingerprint) {
+  const row = await db.prepare(`
+    SELECT request_count
+    FROM registration_creation_rate_limits
+    WHERE ip_fingerprint = ?
+    LIMIT 1
+  `).bind(ipFingerprint).first();
+
+  return (row?.request_count ?? 0) >= MAX_REQUESTS;
+}
+
 export async function createRegistration({
   db,
   registrationMethod,
   issuingCountryCode = null,
   clientIp,
+  idempotencyKey,
   rateLimitHmacSecret,
   requestId = null,
   now = new Date()
 }) {
-  if (!db || typeof db.prepare !== "function" ||
-      typeof db.batch !== "function") {
-    throw new TypeError("A Cloudflare D1 database binding is required.");
-  }
-
+  validateDb(db);
   requireSecret(rateLimitHmacSecret);
 
   const countryCode = validateInput(
@@ -181,19 +246,44 @@ export async function createRegistration({
   );
 
   const ip = validateIp(clientIp);
-  const createdAt = toIso(now);
+  const rawKey = validateIdempotencyKey(idempotencyKey);
+  const createdAt = iso(now);
 
-  await enforceRateLimit({
-    db,
-    ip,
-    secret: rateLimitHmacSecret,
-    now: createdAt
+  const normalizedRequest = JSON.stringify({
+    registrationMethod,
+    issuingCountryCode: countryCode
   });
 
-  const individualId = newId();
-  const caseId = newId();
-  const eventId = newId();
-  const auditEventId = newId();
+  const [ipFingerprint, keyHash, requestHash] = await Promise.all([
+    hmac(
+      rateLimitHmacSecret,
+      "REGISTRATION_CREATION_IP",
+      ip
+    ),
+    hmac(
+      rateLimitHmacSecret,
+      "REGISTRATION_CREATION_IDEMPOTENCY_KEY",
+      rawKey
+    ),
+    hmac(
+      rateLimitHmacSecret,
+      "REGISTRATION_CREATION_REQUEST",
+      normalizedRequest
+    )
+  ]);
+
+  const existing = await findIdempotencyRecord(db, keyHash);
+
+  if (existing) {
+    return replayOrReject(existing, requestHash);
+  }
+
+  const individualId = id();
+  const caseId = id();
+  const eventId = id();
+  const auditEventId = id();
+  const idempotencyId = id();
+  const leaseToken = id();
 
   const registrationStatus =
     registrationMethod === "METHOD_A"
@@ -210,7 +300,62 @@ export async function createRegistration({
     issuingCountryCode: countryCode
   });
 
-  await db.batch([
+  const response = {
+    success: true,
+    individualId,
+    caseId,
+    registrationMethod,
+    registrationStatus,
+    workflowStage,
+    issuingCountryCode: countryCode,
+    nextAction: registrationMethod === "METHOD_A"
+      ? "REQUEST_EMAIL_VERIFICATION"
+      : "AWAIT_ADMIN_IDENTITY_VERIFICATION"
+  };
+
+  const responseJson = JSON.stringify(response);
+
+  const statements = [
+    db.prepare(`
+      INSERT INTO idempotency_records (
+        idempotency_id,
+        scope_type,
+        scope_id,
+        operation,
+        key_hash,
+        request_hash,
+        execution_status,
+        started_at,
+        lease_expires_at,
+        lease_token,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        ?, 'ANONYMOUS', ?, ?, ?, ?,
+        'PROCESSING', ?, ?, ?, ?, ?
+      )
+    `).bind(
+      idempotencyId,
+      IDEMPOTENCY_SCOPE,
+      IDEMPOTENCY_OPERATION,
+      keyHash,
+      requestHash,
+      createdAt,
+      new Date(
+        new Date(createdAt).getTime() + 60 * 1000
+      ).toISOString(),
+      leaseToken,
+      createdAt,
+      createdAt
+    ),
+
+    await enforceRateLimitInTransaction({
+      db,
+      ipFingerprint,
+      now: createdAt
+    }),
+
     db.prepare(`
       INSERT INTO individuals (
         individual_id,
@@ -220,7 +365,11 @@ export async function createRegistration({
         created_by,
         updated_by
       )
-      VALUES (?, 'ACTIVE', ?, ?, 'registration-creation', 'registration-creation')
+      VALUES (
+        ?, 'ACTIVE', ?, ?,
+        'registration-creation',
+        'registration-creation'
+      )
     `).bind(individualId, createdAt, createdAt),
 
     db.prepare(`
@@ -234,14 +383,16 @@ export async function createRegistration({
         created_by,
         updated_by
       )
-      VALUES (?, ?, ?, ?, ?, ?, 'registration-creation', 'registration-creation')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       caseId,
       individualId,
       registrationStatus,
       registrationMethod === "METHOD_B" ? createdAt : null,
       createdAt,
-      createdAt
+      createdAt,
+      "registration-creation",
+      "registration-creation"
     ),
 
     db.prepare(`
@@ -278,7 +429,7 @@ export async function createRegistration({
       )
       VALUES (
         ?, ?, 'REGISTRATION_CREATED', NULL, ?,
-        'SYSTEM', 'registration-creation', ?, ?, ?
+        'SERVICE', 'registration-creation', ?, ?, ?
       )
     `).bind(
       eventId,
@@ -301,36 +452,71 @@ export async function createRegistration({
         entity_id,
         request_id,
         event_data_json,
+        source_ip_hash,
         occurred_at
       )
       VALUES (
         ?, 'REGISTRATION', 'REGISTRATION_CREATED', 'SUCCESS',
-        'ANONYMOUS', NULL, 'REGISTRATION_CASE', ?, ?, ?, ?
+        'ANONYMOUS', NULL, 'REGISTRATION_CASE', ?, ?, ?, ?, ?
       )
     `).bind(
       auditEventId,
       caseId,
       requestId,
       eventData,
+      ipFingerprint,
       createdAt
-    )
-  ]);
+    ),
 
-  return {
-    success: true,
-    individualId,
-    caseId,
-    registrationMethod,
-    registrationStatus,
-    workflowStage,
-    issuingCountryCode: countryCode,
-    nextAction: registrationMethod === "METHOD_A"
-      ? "REQUEST_EMAIL_VERIFICATION"
-      : "AWAIT_ADMIN_IDENTITY_VERIFICATION"
-  };
+    db.prepare(`
+      UPDATE idempotency_records
+      SET
+        execution_status = 'COMPLETED',
+        response_status = 201,
+        response_body_json = ?,
+        response_headers_json = '{}',
+        completed_at = ?,
+        updated_at = ?
+      WHERE idempotency_id = ?
+        AND lease_token = ?
+        AND execution_status = 'PROCESSING'
+    `).bind(
+      responseJson,
+      createdAt,
+      createdAt,
+      idempotencyId,
+      leaseToken
+    )
+  ];
+
+  try {
+    await db.batch(statements);
+    return response;
+  } catch {
+    const racedRecord = await findIdempotencyRecord(db, keyHash);
+
+    if (racedRecord) {
+      return replayOrReject(racedRecord, requestHash);
+    }
+
+    if (await rateLimitHasBeenReached(db, ipFingerprint)) {
+      throw new AppError(
+        "REGISTRATION_CREATION_RATE_LIMITED",
+        "Terlalu banyak permintaan pendaftaran. Cuba semula selepas had 15 minit.",
+        429
+      );
+    }
+
+    throw new AppError(
+      "REGISTRATION_CREATION_CONFLICT",
+      "Pendaftaran tidak dapat disimpan. Cuba semula menggunakan Idempotency-Key yang sama.",
+      409
+    );
+  }
 }
 
 export const registrationCreationConfiguration = Object.freeze({
   maxRequests: MAX_REQUESTS,
-  windowMinutes: 15
+  windowMinutes: 15,
+  idempotencyRequired: true
 });
