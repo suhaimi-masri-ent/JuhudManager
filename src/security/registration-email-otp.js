@@ -791,6 +791,7 @@ export async function confirmRegistrationEmailOtp({
       challenge_id,
       claim_id,
       otp_digest,
+      issued_at,
       expires_at,
       attempt_count,
       delivery_status,
@@ -951,7 +952,7 @@ export async function confirmRegistrationEmailOtp({
       verifiedAt,
       verifiedAt,
       challenge.claim_id,
-      verifiedAt,
+      challenge.issued_at,
       challenge.challenge_id,
       attemptId
     ),
