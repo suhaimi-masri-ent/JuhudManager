@@ -29,12 +29,32 @@ function equalSecret(left, right) {
   return difference === 0;
 }
 
+function validateBrevoConfiguration(env) {
+  const apiKey = env.BREVO_API_KEY;
+  const fromEmail = env.BREVO_FROM_EMAIL;
+
+  if (
+    typeof apiKey !== "string" ||
+    !apiKey.trim() ||
+    typeof fromEmail !== "string" ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)
+  ) {
+    throw new AppError(
+      "NOTIFICATION_EMAIL_CONFIGURATION_INVALID",
+      "Konfigurasi penghantaran e-mel tidak tersedia.",
+      503
+    );
+  }
+}
+
 export function registerRegistrationNotificationRoutes(router) {
   router.add(
     "POST",
     "/internal/notifications/deliver",
     async ({ request, env }) => {
-      const authorization = request.headers.get("Authorization") || "";
+      const authorization =
+        request.headers.get("Authorization") || "";
+
       const suppliedSecret = authorization.startsWith("Bearer ")
         ? authorization.slice(7)
         : "";
@@ -60,6 +80,8 @@ export function registerRegistrationNotificationRoutes(router) {
           401
         );
       }
+
+      validateBrevoConfiguration(env);
 
       const result = await processRegistrationNotificationBatch({
         db: env.DB,
