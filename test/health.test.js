@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import worker from "../src/index.js";
 
 test("GET /health confirms D1 connection", async () => {
-  const request = new Request("https://example.test/health");
+  const request = new Request("https://jmc.bitsuhami.workers.dev/health");
 
   const response = await worker.fetch(request, {
     APP_ENV: "test",
