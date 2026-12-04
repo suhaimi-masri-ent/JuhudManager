@@ -42,6 +42,12 @@ class D1Statement {
     return this.db.prepare(this.sql).get(...this.values) ?? null;
   }
 
+  async all() {
+    return {
+      results: this.db.prepare(this.sql).all(...this.values)
+    };
+  }
+
   async run() {
     const result = this.db.prepare(this.sql).run(...this.values);
     return { meta: { changes: Number(result.changes) } };
