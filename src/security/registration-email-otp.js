@@ -590,13 +590,6 @@ export async function requestRegistrationEmailOtp({
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
   validateSecret(rateLimitHmacSecret, "Registration OTP rate-limit secret");
 
-  if (journeyAccessHmacSecret !== null) {
-    validateSecret(
-      journeyAccessHmacSecret,
-      "Registration journey access HMAC secret"
-    );
-  }
-
   if (typeof sendEmail !== "function") {
     throw new TypeError("Registration OTP email sender is required.");
   }
