@@ -47,6 +47,32 @@ function validateBrevoConfiguration(env) {
   }
 }
 
+export async function runRegistrationNotificationDelivery(env) {
+  validateBrevoConfiguration(env);
+
+  return processRegistrationNotificationBatch({
+    db: env.DB,
+    encryptionKey: env.REGISTRATION_EMAIL_ENCRYPTION_KEY_V1,
+    limit: 10,
+    sendEmail: async ({
+      notificationId,
+      to,
+      notificationType,
+      reason,
+      permittedNextActions
+    }) => sendRegistrationDecisionEmail({
+      apiKey: env.BREVO_API_KEY,
+      fromEmail: env.BREVO_FROM_EMAIL,
+      fromName: env.BREVO_FROM_NAME || "JuhudManager",
+      to,
+      notificationId,
+      notificationType,
+      reason,
+      permittedNextActions
+    })
+  });
+}
+
 export function registerRegistrationNotificationRoutes(router) {
   router.add(
     "POST",
