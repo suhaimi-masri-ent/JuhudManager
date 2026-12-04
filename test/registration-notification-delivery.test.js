@@ -389,3 +389,149 @@ test("A sent notification is not sent a second time", async () => {
     fixture.sqlite.close();
   }
 });
+
+
+test("Unverified recipient is cancelled without retry", async () => {
+  const fixture = await createFixture({ verified: false });
+  let sendCount = 0;
+
+  try {
+    const result = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async () => {
+        sendCount += 1;
+      }
+    });
+
+    assert.equal(result.cancelled, 1);
+    assert.equal(result.failed, 0);
+    assert.equal(sendCount, 0);
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT delivery_status, next_attempt_at, lease_token
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "CANCELLED");
+    assert.equal(saved.next_attempt_at, null);
+    assert.equal(saved.lease_token, null);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Expired fifth attempt is finalized and audited", async () => {
+  const fixture = await createFixture();
+
+  try {
+    fixture.sqlite.prepare(`
+      UPDATE registration_notification_outbox
+      SET
+        delivery_status = 'PROCESSING',
+        attempt_count = 5,
+        lease_token = 'expired-lease',
+        lease_expires_at = '2099-01-01T11:59:00.000Z',
+        updated_at = '2099-01-01T11:59:00.000Z'
+      WHERE notification_id = 'notification-1'
+    `).run();
+
+    const result = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async () => {
+        assert.fail("An exhausted notification must not be sent.");
+      }
+    });
+
+    assert.equal(result.recovered, 1);
+    assert.equal(result.claimed, 0);
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT
+        delivery_status,
+        attempt_count,
+        lease_token,
+        lease_expires_at,
+        next_attempt_at,
+        last_error
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "FAILED");
+    assert.equal(saved.attempt_count, 5);
+    assert.equal(saved.lease_token, null);
+    assert.equal(saved.lease_expires_at, null);
+    assert.equal(saved.next_attempt_at, null);
+    assert.equal(
+      saved.last_error,
+      "MAX_ATTEMPTS_EXHAUSTED_AFTER_EXPIRED_LEASE"
+    );
+
+    const audit = fixture.sqlite.prepare(`
+      SELECT action, outcome
+      FROM audit_events
+      WHERE entity_id = 'notification-1'
+        AND action = 'REGISTRATION_NOTIFICATION_EXHAUSTED'
+    `).get();
+
+    assert.equal(
+      audit.action,
+      "REGISTRATION_NOTIFICATION_EXHAUSTED"
+    );
+    assert.equal(audit.outcome, "FAILED");
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Database SENT persistence failure is not treated as provider failure", async () => {
+  const fixture = await createFixture();
+  let sendCount = 0;
+
+  const originalBatch = fixture.db.batch.bind(fixture.db);
+
+  fixture.db.batch = async statements => {
+    if (
+      statements.some(statement =>
+        statement.sql.includes("UPDATE registration_notification_outbox")
+      )
+    ) {
+      throw new Error("Simulated database persistence failure");
+    }
+
+    return originalBatch(statements);
+  };
+
+  try {
+    await assert.rejects(
+      processRegistrationNotificationBatch({
+        db: fixture.db,
+        encryptionKey: KEY,
+        now: NOW,
+        sendEmail: async () => {
+          sendCount += 1;
+        }
+      }),
+      /Simulated database persistence failure/
+    );
+
+    assert.equal(sendCount, 1);
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT delivery_status, attempt_count
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "PROCESSING");
+    assert.equal(saved.attempt_count, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
