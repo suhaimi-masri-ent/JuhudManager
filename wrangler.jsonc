@@ -6,6 +6,9 @@
   "compatibility_date": "2026-12-03",
   "workers_dev": true,
   "preview_urls": false,
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
   "observability": {
     "enabled": true
   },
