@@ -8,3 +8,19 @@ CREATE TABLE IF NOT EXISTS registration_creation_rate_limits (
 
 CREATE INDEX IF NOT EXISTS idx_registration_creation_rate_limits_updated
   ON registration_creation_rate_limits(updated_at);
+
+CREATE TRIGGER IF NOT EXISTS trg_registration_creation_rate_limit_insert
+BEFORE INSERT ON registration_creation_rate_limits
+FOR EACH ROW
+WHEN NEW.request_count > 5
+BEGIN
+  SELECT RAISE(ABORT, 'Registration creation rate limit exceeded');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_registration_creation_rate_limit_update
+BEFORE UPDATE OF request_count ON registration_creation_rate_limits
+FOR EACH ROW
+WHEN NEW.request_count > 5
+BEGIN
+  SELECT RAISE(ABORT, 'Registration creation rate limit exceeded');
+END;
