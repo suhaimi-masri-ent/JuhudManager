@@ -1,4 +1,3 @@
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -31,6 +30,37 @@ function createDatabase() {
   return db;
 }
 
+function insertContact(db) {
+  db.prepare(`
+    INSERT INTO registration_cases (case_id)
+    VALUES ('case-1')
+  `).run();
+
+  db.prepare(`
+    INSERT INTO identity_claims (claim_id)
+    VALUES ('claim-1')
+  `).run();
+
+  db.prepare(`
+    INSERT INTO registration_email_contacts (
+      contact_id,
+      case_id,
+      claim_id,
+      key_version,
+      nonce,
+      ciphertext
+    )
+    VALUES (
+      'contact-1',
+      'case-1',
+      'claim-1',
+      'V1',
+      'AAAAAAAAAAAAAAAA',
+      'AAAAAAAAAAAAAAAAAAAAAA'
+    )
+  `).run();
+}
+
 test("Migration 0023 creates encrypted email contact storage", () => {
   const db = createDatabase();
 
@@ -49,7 +79,8 @@ test("Migration 0023 creates encrypted email contact storage", () => {
       "key_version",
       "nonce",
       "ciphertext",
-      "created_at"
+      "created_at",
+      "purged_at"
     ]) {
       assert.ok(names.includes(name), `Missing column: ${name}`);
     }
@@ -87,46 +118,66 @@ test("Email contact requires existing case and identity claim", () => {
   }
 });
 
-test("Email contact cannot be updated or deleted", () => {
+test("Email contact allows one controlled ciphertext purge", () => {
   const db = createDatabase();
 
   try {
-    db.prepare(`
-      INSERT INTO registration_cases (case_id)
-      VALUES ('case-1')
-    `).run();
+    insertContact(db);
 
     db.prepare(`
-      INSERT INTO identity_claims (claim_id)
-      VALUES ('claim-1')
+      UPDATE registration_email_contacts
+      SET
+        nonce = NULL,
+        ciphertext = NULL,
+        purged_at = '2026-12-04T00:00:00.000Z'
+      WHERE contact_id = 'contact-1'
     `).run();
 
-    db.prepare(`
-      INSERT INTO registration_email_contacts (
-        contact_id,
-        case_id,
-        claim_id,
-        key_version,
-        nonce,
-        ciphertext
-      )
-      VALUES (
-        'contact-1',
-        'case-1',
-        'claim-1',
-        'V1',
-        'AAAAAAAAAAAAAAAA',
-        'AAAAAAAAAAAAAAAAAAAAAA'
-      )
-    `).run();
+    const contact = db.prepare(`
+      SELECT nonce, ciphertext, purged_at
+      FROM registration_email_contacts
+      WHERE contact_id = 'contact-1'
+    `).get();
+
+    assert.equal(contact.nonce, null);
+    assert.equal(contact.ciphertext, null);
+    assert.equal(contact.purged_at, '2026-12-04T00:00:00.000Z');
 
     assert.throws(() => {
       db.prepare(`
         UPDATE registration_email_contacts
-        SET ciphertext = 'changed'
+        SET ciphertext = 'AAAAAAAAAAAAAAAAAAAAAA'
         WHERE contact_id = 'contact-1'
       `).run();
-    }, /immutable/);
+    }, /controlled email contact purge/);
+  } finally {
+    db.close();
+  }
+});
+
+test("Email contact identity cannot be changed", () => {
+  const db = createDatabase();
+
+  try {
+    insertContact(db);
+
+    assert.throws(() => {
+      db.prepare(`
+        UPDATE registration_email_contacts
+        SET case_id = 'case-2'
+        WHERE contact_id = 'contact-1'
+      `).run();
+    }, /controlled email contact purge/);
+  } finally {
+    db.close();
+  }
+});
+
+test("Email contact record cannot be deleted", () => {
+  const db = createDatabase();
+
+  try {
+    insertContact(db);
 
     assert.throws(() => {
       db.prepare(`
@@ -138,4 +189,3 @@ test("Email contact cannot be updated or deleted", () => {
     db.close();
   }
 });
-
