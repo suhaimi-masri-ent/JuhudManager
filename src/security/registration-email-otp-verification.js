@@ -168,24 +168,20 @@ export async function confirmRegistrationEmailOtp({
     verificationId
   });
 
-  const journeyAccess = journeyAccessHmacSecret
-    ? {
-        accessTokenId: id(),
-        token: randomJourneyAccessToken()
-      }
-    : null;
+  const journeyAccess = {
+    accessTokenId: id(),
+    token: randomJourneyAccessToken()
+  };
 
-  if (journeyAccess) {
-    journeyAccess.digest = await createJourneyAccessDigest(
-      journeyAccess.token,
-      journeyAccessHmacSecret
-    );
+  journeyAccess.digest = await createJourneyAccessDigest(
+    journeyAccess.token,
+    journeyAccessHmacSecret
+  );
 
-    journeyAccess.expiresAt = new Date(
-      new Date(verifiedAt).getTime() +
-        30 * 24 * 60 * 60 * 1000
-    ).toISOString();
-  }
+  journeyAccess.expiresAt = new Date(
+    new Date(verifiedAt).getTime() +
+      30 * 24 * 60 * 60 * 1000
+  ).toISOString();
 
   const statements = [
     db.prepare(`
@@ -452,37 +448,35 @@ export async function confirmRegistrationEmailOtp({
     )
   ];
 
-  if (journeyAccess) {
-    statements.push(
-      db.prepare(`
-        INSERT INTO registration_journey_access_tokens (
-          access_token_id,
-          case_id,
-          token_digest,
-          issued_at,
-          expires_at
-        )
-        SELECT ?, ?, ?, ?, ?
-        WHERE EXISTS (
-          SELECT 1
-          FROM registration_cases c
-          JOIN registration_case_profiles p
-            ON p.case_id = c.case_id
-          WHERE c.case_id = ?
-            AND c.registration_status = 'SUBMITTED'
-            AND p.registration_method = 'METHOD_A'
-            AND p.workflow_stage = 'PENDING_REVIEW'
-        )
-      `).bind(
-        journeyAccess.accessTokenId,
-        idCase,
-        journeyAccess.digest,
-        verifiedAt,
-        journeyAccess.expiresAt,
-        idCase
+  statements.push(
+    db.prepare(`
+      INSERT INTO registration_journey_access_tokens (
+        access_token_id,
+        case_id,
+        token_digest,
+        issued_at,
+        expires_at
       )
-    );
-  }
+      SELECT ?, ?, ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1
+        FROM registration_cases c
+        JOIN registration_case_profiles p
+          ON p.case_id = c.case_id
+        WHERE c.case_id = ?
+          AND c.registration_status = 'SUBMITTED'
+          AND p.registration_method = 'METHOD_A'
+          AND p.workflow_stage = 'PENDING_REVIEW'
+      )
+    `).bind(
+      journeyAccess.accessTokenId,
+      idCase,
+      journeyAccess.digest,
+      verifiedAt,
+      journeyAccess.expiresAt,
+      idCase
+    )
+  );
 
   await db.batch(statements);
 
@@ -524,7 +518,7 @@ export async function confirmRegistrationEmailOtp({
     workflowStage: "PENDING_REVIEW",
     identityStatus: "VERIFIED",
     nextAction: "AWAIT_ADMIN_REVIEW",
-    journeyAccessToken: journeyAccess?.token ?? null,
-    journeyAccessExpiresAt: journeyAccess?.expiresAt ?? null
+    journeyAccessToken: journeyAccess.token,
+    journeyAccessExpiresAt: journeyAccess.expiresAt
   };
 }
