@@ -1,0 +1,73 @@
+
+name: Deploy JuhudManager New Core API
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type DEPLOY to authorize deployment
+        required: true
+        default: NO
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: juhudmanager-new-core-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Test and deploy New Core
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Syntax checks
+        run: npm run check
+
+      - name: Run tests
+        run: npm test
+
+      - name: Check deployment authorization
+        if: ${{ inputs.confirmation == 'DEPLOY' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN secret"
+            exit 1
+          fi
+
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"
+            exit 1
+          fi
+
+      - name: Deploy Worker
+        if: ${{ inputs.confirmation == 'DEPLOY' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler deploy \
+            --config wrangler.jsonc \
+            --var APP_ENV:production
+
+      - name: Deployment not authorized
+        if: ${{ inputs.confirmation != 'DEPLOY' }}
+        run: |
+          echo "Deployment skipped. Confirmation was not DEPLOY."
