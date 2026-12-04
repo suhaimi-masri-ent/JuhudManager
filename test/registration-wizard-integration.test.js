@@ -617,3 +617,169 @@ test("Applicant account can view only its own linked registration", async () => 
     fixture.sqlite.close();
   }
 });
+
+
+test("Country ADMIN cannot view Method A registration", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const caseData = addCase(fixture);
+    addUser(fixture, "country-admin");
+
+    addRole(fixture, {
+      userId: "country-admin",
+      role: "ADMIN",
+      scope: "COUNTRY",
+      country: "MY"
+    });
+
+    const sessionToken = "q".repeat(43);
+    await addSession(fixture, "country-admin", sessionToken);
+
+    await assert.rejects(
+      () => callWizard(fixture, caseData.caseId, sessionToken),
+      error => error.code === "REGISTRATION_CASE_ACCESS_DENIED"
+    );
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("SUPER_ADMIN can view Method B registration", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const caseData = addCase(fixture, {
+      method: "METHOD_B",
+      country: "MY",
+      status: "UNDER_REVIEW",
+      stage: "PENDING_REVIEW",
+      identityMethod: "ADMIN_DOCUMENT"
+    });
+
+    addUser(fixture, "global-admin");
+
+    addRole(fixture, {
+      userId: "global-admin",
+      role: "SUPER_ADMIN",
+      scope: "GLOBAL",
+      country: null
+    });
+
+    const sessionToken = "g".repeat(43);
+    await addSession(fixture, "global-admin", sessionToken);
+
+    const result = await callWizard(
+      fixture,
+      caseData.caseId,
+      sessionToken
+    );
+
+    assert.equal(result.viewer, "SUPER_ADMIN");
+    assert.equal(result.registration.method, "METHOD_B");
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Journey token cannot access another registration case", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const firstCase = addCase(fixture, {
+      caseId: "case-first",
+      individualId: "individual-first"
+    });
+
+    addCase(fixture, {
+      caseId: "case-second",
+      individualId: "individual-second"
+    });
+
+    const token = "x".repeat(43);
+    await addJourneyToken(fixture, firstCase, token);
+
+    await assert.rejects(
+      () => callWizard(fixture, "case-second", token),
+      error => error.code === "JOURNEY_ACCESS_NOT_VALID"
+    );
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Expired journey token is rejected", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const caseData = addCase(fixture);
+    const token = "e".repeat(43);
+
+    const tokenDigest = await hmac(
+      JOURNEY_SECRET,
+      "REGISTRATION_JOURNEY_ACCESS",
+      token
+    );
+
+    fixture.sqlite.prepare(`
+      INSERT INTO registration_journey_access_tokens (
+        access_token_id,
+        case_id,
+        token_digest,
+        issued_at,
+        expires_at
+      )
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      "expired-access",
+      caseData.caseId,
+      tokenDigest,
+      "2098-01-01T00:00:00.000Z",
+      "2098-01-02T00:00:00.000Z"
+    );
+
+    await assert.rejects(
+      () => callWizard(fixture, caseData.caseId, token),
+      error => error.code === "JOURNEY_ACCESS_NOT_VALID"
+    );
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Applicant journey remains accessible after approval and shows activation action", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const caseData = addCase(fixture);
+    const token = "z".repeat(43);
+
+    await addJourneyToken(fixture, caseData, token);
+
+    fixture.sqlite.prepare(`
+      UPDATE registration_cases
+      SET registration_status = 'APPROVED'
+      WHERE case_id = ?
+    `).run(caseData.caseId);
+
+    fixture.sqlite.prepare(`
+      UPDATE registration_case_profiles
+      SET workflow_stage = 'APPROVED'
+      WHERE case_id = ?
+    `).run(caseData.caseId);
+
+    const result = await callWizard(
+      fixture,
+      caseData.caseId,
+      token
+    );
+
+    assert.equal(result.registration.status, "APPROVED");
+    assert.equal(
+      result.nextAction,
+      "SELF_SERVICE_ACCOUNT_ACTIVATION"
+    );
+  } finally {
+    fixture.sqlite.close();
+  }
+});
