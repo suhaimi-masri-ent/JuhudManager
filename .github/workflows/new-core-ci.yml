@@ -1,5 +1,5 @@
 
-name: JuhudManager New Core CI
+name: JM Core Build & Test
 
 on:
   workflow_dispatch:
