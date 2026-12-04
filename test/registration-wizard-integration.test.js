@@ -17,7 +17,6 @@ const JOURNEY_SECRET =
   "registration-journey-secret-for-integration-tests";
 
 const migrations = [
-const migrations = [
   "0002_core_entities.sql",
   "0003_registration_cases.sql",
   "0004_identity_registry.sql",
