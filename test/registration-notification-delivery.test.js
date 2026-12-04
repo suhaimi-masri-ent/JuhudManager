@@ -611,3 +611,140 @@ test("Database SENT persistence failure is not treated as provider failure", asy
   }
 });
 
+
+test("Concurrent workers cannot both claim and send the same notification", async () => {
+  const fixture = await createFixture();
+  let sendCount = 0;
+
+  try {
+    const sendEmail = async () => {
+      sendCount += 1;
+    };
+
+    const results = await Promise.all([
+      processRegistrationNotificationBatch({
+        db: fixture.db,
+        encryptionKey: KEY,
+        now: NOW,
+        sendEmail
+      }),
+      processRegistrationNotificationBatch({
+        db: fixture.db,
+        encryptionKey: KEY,
+        now: NOW,
+        sendEmail
+      })
+    ]);
+
+    assert.equal(sendCount, 1);
+    assert.equal(
+      results.reduce((total, result) => total + result.sent, 0),
+      1
+    );
+    assert.equal(
+      results.reduce((total, result) => total + result.claimed, 0),
+      1
+    );
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT delivery_status, attempt_count
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "SENT");
+    assert.equal(saved.attempt_count, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Provider timeout is recorded as failure and scheduled for retry", async () => {
+  const fixture = await createFixture();
+
+  try {
+    const result = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async () => {
+        const error = new Error("Simulated provider timeout");
+        error.name = "AbortError";
+        throw error;
+      }
+    });
+
+    assert.equal(result.claimed, 1);
+    assert.equal(result.failed, 1);
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT
+        delivery_status,
+        attempt_count,
+        next_attempt_at,
+        lease_token,
+        lease_expires_at
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "FAILED");
+    assert.equal(saved.attempt_count, 1);
+    assert.equal(
+      saved.next_attempt_at,
+      new Date(Date.parse(NOW) + 60_000).toISOString()
+    );
+    assert.equal(saved.lease_token, null);
+    assert.equal(saved.lease_expires_at, null);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Fifth provider failure exhausts attempts without another retry", async () => {
+  const fixture = await createFixture();
+
+  try {
+    fixture.sqlite.prepare(`
+      UPDATE registration_notification_outbox
+      SET
+        delivery_status = 'FAILED',
+        attempt_count = 4,
+        next_attempt_at = '2099-01-01T11:59:00.000Z',
+        updated_at = '2099-01-01T11:59:00.000Z'
+      WHERE notification_id = 'notification-1'
+    `).run();
+
+    const result = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async () => {
+        throw new Error("Simulated fifth provider failure");
+      }
+    });
+
+    assert.equal(result.claimed, 1);
+    assert.equal(result.failed, 1);
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT
+        delivery_status,
+        attempt_count,
+        next_attempt_at,
+        lease_token,
+        lease_expires_at
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "FAILED");
+    assert.equal(saved.attempt_count, 5);
+    assert.equal(saved.next_attempt_at, null);
+    assert.equal(saved.lease_token, null);
+    assert.equal(saved.lease_expires_at, null);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
