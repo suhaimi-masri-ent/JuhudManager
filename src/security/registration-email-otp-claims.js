@@ -371,20 +371,22 @@ export async function getOrCreateEmailClaim({
         INSERT INTO identity_claims (
           claim_id,
           individual_id,
+          identity_type,
+          issuer_scope,
           claim_status,
           reserved_at,
           expires_at,
           created_by,
           updated_by
         )
-        VALUES (?, ?, 'RESERVED', ?, ?, ?, ?)
+        VALUES (?, ?, 'LOGIN_EMAIL', 'GLOBAL', 'RESERVED', ?, ?, ?, ?)
       `).bind(
         claimId,
         registration.individual_id,
         reservedAt,
         expiresAt,
-        SERVICE,
-        SERVICE
+        "registration-email-verification",
+        "registration-email-verification"
       )
     );
 
