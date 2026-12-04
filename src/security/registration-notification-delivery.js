@@ -212,7 +212,13 @@ async function claimNextNotification(db, now) {
     WHERE notification_id = ?
       AND attempt_count < ?
       AND (
-        delivery_status = 'PENDING'
+        (
+          delivery_status = 'PENDING'
+          AND (
+            next_attempt_at IS NULL
+            OR next_attempt_at <= ?
+          )
+        )
         OR (
           delivery_status = 'FAILED'
           AND next_attempt_at IS NOT NULL
@@ -229,6 +235,8 @@ async function claimNextNotification(db, now) {
     now,
     candidate.notification_id,
     MAX_ATTEMPTS,
+    now,
+    now,
     now,
     now
   ).run();
@@ -369,13 +377,7 @@ async function finishNotification({
         ?,
         ?,
         ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM registration_notification_outbox
-        WHERE notification_id = ?
-          AND delivery_status = ?
-          AND updated_at = ?
-      )
+      WHERE changes() = 1
     `).bind(
       auditId,
       `REGISTRATION_NOTIFICATION_${status}`,
@@ -385,9 +387,6 @@ async function finishNotification({
       errorCode,
       JSON.stringify({ attemptCount, status }),
       now,
-      notificationId,
-      status,
-      now
     )
   ]);
 
