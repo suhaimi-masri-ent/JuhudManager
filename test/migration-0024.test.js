@@ -23,6 +23,7 @@ test("Migration 0024 adds notification delivery lease fields", () => {
         attempt_count INTEGER NOT NULL DEFAULT 0,
         sent_at TEXT,
         last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
         updated_at TEXT NOT NULL
       );
     `);
@@ -91,6 +92,7 @@ test("Migration 0024 rejects more than five attempts", () => {
         attempt_count INTEGER NOT NULL DEFAULT 0,
         sent_at TEXT,
         last_error TEXT,
+        created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
         updated_at TEXT NOT NULL
       );
     `);
