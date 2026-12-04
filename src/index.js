@@ -41,7 +41,7 @@ router.add("GET", "/health", async ({ env }) => {
 
     return jsonResponse({
       status: "ok",
-      service: "juhudmanager-new-core-api",
+      service: "jmc",
       environment: env.APP_ENV || "development",
       database: "connected"
     });
