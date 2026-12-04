@@ -748,3 +748,76 @@ test("Fifth provider failure exhausts attempts without another retry", async () 
   }
 });
 
+
+test("Expired lease during active send allows takeover but rejects stale completion", async () => {
+  const fixture = await createFixture();
+  let sendCount = 0;
+  let signalFirstSendStarted;
+  let releaseFirstSend;
+
+  const firstSendStarted = new Promise(resolve => {
+    signalFirstSendStarted = resolve;
+  });
+
+  const firstSendGate = new Promise(resolve => {
+    releaseFirstSend = resolve;
+  });
+
+  try {
+    const firstWorker = processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async () => {
+        sendCount += 1;
+        signalFirstSendStarted();
+        await firstSendGate;
+      }
+    });
+
+    await firstSendStarted;
+
+    const secondWorker = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: new Date(Date.parse(NOW) + 2 * 60_000 + 1),
+      sendEmail: async () => {
+        sendCount += 1;
+      }
+    });
+
+    assert.equal(secondWorker.claimed, 1);
+    assert.equal(secondWorker.sent, 1);
+    assert.equal(sendCount, 2);
+
+    const savedAfterTakeover = fixture.sqlite.prepare(`
+      SELECT delivery_status, attempt_count
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(savedAfterTakeover.delivery_status, "SENT");
+    assert.equal(savedAfterTakeover.attempt_count, 2);
+
+    releaseFirstSend();
+
+    await assert.rejects(
+      firstWorker,
+      error => error?.code === "NOTIFICATION_LEASE_LOST"
+    );
+
+    const savedAfterStaleCompletion = fixture.sqlite.prepare(`
+      SELECT delivery_status, attempt_count, lease_token
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(savedAfterStaleCompletion.delivery_status, "SENT");
+    assert.equal(savedAfterStaleCompletion.attempt_count, 2);
+    assert.equal(savedAfterStaleCompletion.lease_token, null);
+  } finally {
+    releaseFirstSend?.();
+    fixture.sqlite.close();
+  }
+});
+
