@@ -490,6 +490,7 @@ export async function requestRegistrationAssistance({
   };
 }
 
+
 export async function submitRegistrationAssistanceResponse({
   db,
   request,
@@ -524,7 +525,7 @@ export async function submitRegistrationAssistanceResponse({
     now
   });
 
-  await loadMethodACase(db, id);
+  const registration = await loadMethodACase(db, id);
 
   const assistance = await db.prepare(`
     SELECT assistance_id
@@ -544,60 +545,80 @@ export async function submitRegistrationAssistanceResponse({
 
   const eventId = crypto.randomUUID();
   const auditId = crypto.randomUUID();
+  const applicantId = registration.individual_id;
 
-  await db.batch([
+  const results = await db.batch([
     db.prepare(`
       UPDATE assistance_cases
       SET
         assistance_status = 'OPEN',
         waiting_since = NULL,
         due_at = NULL,
-        updated_by = 'APPLICANT',
+        updated_by = ?,
         updated_at = ?
       WHERE assistance_id = ?
         AND assistance_status = 'WAITING_FOR_APPLICANT'
-    `).bind(occurredAt, assistance.assistance_id),
+    `).bind(
+      applicantId,
+      occurredAt,
+      assistance.assistance_id
+    ),
 
     db.prepare(`
       INSERT INTO assistance_case_events (
-        event_id, assistance_id, event_type,
-        from_status, to_status, actor_type, actor_id,
-        reason, event_data_json, request_id, created_at
+        event_id,
+        assistance_id,
+        event_type,
+        from_status,
+        to_status,
+        actor_type,
+        actor_id,
+        reason,
+        event_data_json,
+        request_id,
+        created_at
       )
       SELECT
         ?, ?, 'INFORMATION_SUBMITTED',
         'WAITING_FOR_APPLICANT', 'OPEN',
-        'APPLICANT', 'APPLICANT',
-        ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM assistance_cases
-        WHERE assistance_id = ?
-          AND assistance_status = 'OPEN'
-          AND updated_at = ?
-      )
+        'APPLICANT', ?, ?,
+        ?, ?, ?
+      WHERE changes() = 1
     `).bind(
       eventId,
       assistance.assistance_id,
+      applicantId,
       "Applicant submitted requested information.",
-      JSON.stringify({ message: responseMessage }),
+      JSON.stringify({
+        caseId: id,
+        message: responseMessage
+      }),
       requestId,
-      occurredAt,
-      assistance.assistance_id,
       occurredAt
     ),
 
     db.prepare(`
       INSERT INTO audit_events (
-        audit_event_id, event_category, action, outcome,
-        actor_type, actor_id, entity_type, entity_id,
-        request_id, reason, event_data_json, occurred_at
+        audit_event_id,
+        event_category,
+        action,
+        outcome,
+        actor_type,
+        actor_id,
+        entity_type,
+        entity_id,
+        request_id,
+        event_data_json,
+        occurred_at
       )
-      VALUES (?, 'REGISTRATION', 'ASSISTANCE_INFORMATION_SUBMITTED',
-              'SUCCESS', 'APPLICANT', 'APPLICANT',
-              'ASSISTANCE_CASE', ?, ?, NULL, ?, ?)
+      SELECT
+        ?, 'ASSISTANCE', 'ASSISTANCE_INFORMATION_SUBMITTED',
+        'SUCCESS', 'APPLICANT', ?,
+        'ASSISTANCE_CASE', ?, ?, ?, ?
+      WHERE changes() = 1
     `).bind(
       auditId,
+      applicantId,
       assistance.assistance_id,
       requestId,
       JSON.stringify({ caseId: id }),
@@ -605,14 +626,11 @@ export async function submitRegistrationAssistanceResponse({
     )
   ]);
 
-  const saved = await db.prepare(`
-    SELECT assistance_status
-    FROM assistance_cases
-    WHERE assistance_id = ?
-    LIMIT 1
-  `).bind(assistance.assistance_id).first();
-
-  if (!saved || saved.assistance_status !== "OPEN") {
+  if (
+    Number(results?.[0]?.meta?.changes ?? 0) !== 1 ||
+    Number(results?.[1]?.meta?.changes ?? 0) !== 1 ||
+    Number(results?.[2]?.meta?.changes ?? 0) !== 1
+  ) {
     throw new AppError(
       "ASSISTANCE_RESPONSE_CONFLICT",
       "Jawapan tidak dapat direkodkan. Sila muat semula status bantuan.",
@@ -628,6 +646,7 @@ export async function submitRegistrationAssistanceResponse({
     nextAction: "WAIT_FOR_ADMIN_REVIEW"
   };
 }
+
 
 export async function extendRegistrationAssistance({
   db,
