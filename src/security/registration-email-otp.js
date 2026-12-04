@@ -72,6 +72,44 @@ function randomOtp() {
   return String(bytes[0] % 1000000).padStart(6, "0");
 }
 
+function randomJourneyAccessToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = "";
+
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+async function createJourneyAccessDigest(token, secret) {
+  validateSecret(secret, "Registration journey access HMAC secret");
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(
+      `JUHUDMANAGER:REGISTRATION_JOURNEY_ACCESS:${token}`
+    )
+  );
+
+  return Array.from(new Uint8Array(signature))
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export async function createOtpDigest(otp, secret) {
   validateSecret(secret, "Registration OTP HMAC secret");
 
@@ -552,6 +590,13 @@ export async function requestRegistrationEmailOtp({
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
   validateSecret(rateLimitHmacSecret, "Registration OTP rate-limit secret");
 
+  if (journeyAccessHmacSecret !== null) {
+    validateSecret(
+      journeyAccessHmacSecret,
+      "Registration journey access HMAC secret"
+    );
+  }
+
   if (typeof sendEmail !== "function") {
     throw new TypeError("Registration OTP email sender is required.");
   }
@@ -719,7 +764,8 @@ export async function confirmRegistrationEmailOtp({
   otpHmacSecret,
   rateLimitHmacSecret,
   requestId = null,
-  now = new Date()
+  now = new Date(),
+  journeyAccessHmacSecret = null,
 }) {
   validateDb(db);
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
@@ -848,7 +894,25 @@ export async function confirmRegistrationEmailOtp({
     verificationId
   });
 
-  await db.batch([
+  const journeyAccess = journeyAccessHmacSecret
+    ? {
+        accessTokenId: id(),
+        token: randomJourneyAccessToken()
+      }
+    : null;
+  
+  if (journeyAccess) {
+    journeyAccess.digest = await createJourneyAccessDigest(
+      journeyAccess.token,
+      journeyAccessHmacSecret
+    );
+  
+    journeyAccess.expiresAt = new Date(
+      new Date(verifiedAt).getTime() + 30 * 24 * 60 * 60 * 1000
+    ).toISOString();
+  }  
+
+  const statements = [
     db.prepare(`
       UPDATE registration_email_otp_challenges
       SET consumed_at = ?,
@@ -1111,8 +1175,41 @@ export async function confirmRegistrationEmailOtp({
       idCase,
       verificationId
     )
-  ]);
+];
 
+if (journeyAccess) {
+  statements.push(
+    db.prepare(`
+      INSERT INTO registration_journey_access_tokens (
+        access_token_id,
+        case_id,
+        token_digest,
+        issued_at,
+        expires_at
+      )
+      SELECT ?, ?, ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1
+        FROM registration_cases c
+        JOIN registration_case_profiles p
+          ON p.case_id = c.case_id
+        WHERE c.case_id = ?
+          AND c.registration_status = 'SUBMITTED'
+          AND p.registration_method = 'METHOD_A'
+          AND p.workflow_stage = 'PENDING_REVIEW'
+      )
+    `).bind(
+      journeyAccess.accessTokenId,
+      idCase,
+      journeyAccess.digest,
+      verifiedAt,
+      journeyAccess.expiresAt,
+      idCase
+    )
+  );
+}
+
+await db.batch(statements);
   const finalState = await db.prepare(`
     SELECT
       c.registration_status,
@@ -1147,7 +1244,8 @@ export async function confirmRegistrationEmailOtp({
     registrationStatus: "SUBMITTED",
     workflowStage: "PENDING_REVIEW",
     identityStatus: "VERIFIED",
-    nextAction: "AWAIT_ADMIN_REVIEW"
+    nextAction: "AWAIT_ADMIN_REVIEW",
+    
   };
 }
 
