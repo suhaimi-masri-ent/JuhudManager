@@ -763,7 +763,11 @@ export async function confirmRegistrationEmailOtp({
   validateDb(db);
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
   validateSecret(rateLimitHmacSecret, "Registration OTP rate-limit secret");
-
+  validateSecret(
+    journeyAccessHmacSecret,
+    "Registration journey access HMAC secret"
+  );
+  
   const idCase = typeof caseId === "string" ? caseId.trim() : "";
 
   if (!idCase) {
@@ -1238,7 +1242,8 @@ await db.batch(statements);
     workflowStage: "PENDING_REVIEW",
     identityStatus: "VERIFIED",
     nextAction: "AWAIT_ADMIN_REVIEW",
-    
+    journeyAccessToken: journeyAccess.token,
+    journeyAccessExpiresAt: journeyAccess.expiresAt
   };
 }
 
