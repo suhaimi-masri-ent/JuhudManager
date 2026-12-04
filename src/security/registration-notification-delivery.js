@@ -72,9 +72,14 @@ function parsePayload(value) {
   return payload;
 }
 
+
 async function finalizeExpiredExhaustedLeases(db, now) {
   const expired = await db.prepare(`
-    SELECT notification_id, attempt_count
+    SELECT
+      notification_id,
+      attempt_count,
+      lease_token,
+      lease_expires_at
     FROM registration_notification_outbox
     WHERE delivery_status = 'PROCESSING'
       AND attempt_count >= ?
@@ -84,67 +89,73 @@ async function finalizeExpiredExhaustedLeases(db, now) {
   let finalized = 0;
 
   for (const item of expired.results || []) {
-    const result = await db.prepare(`
-      UPDATE registration_notification_outbox
-      SET
-        delivery_status = 'FAILED',
-        last_error = 'MAX_ATTEMPTS_EXHAUSTED_AFTER_EXPIRED_LEASE',
-        next_attempt_at = NULL,
-        lease_token = NULL,
-        lease_expires_at = NULL,
-        updated_at = ?
-      WHERE notification_id = ?
-        AND delivery_status = 'PROCESSING'
-        AND attempt_count >= ?
-        AND lease_expires_at <= ?
-    `).bind(
-      now,
-      item.notification_id,
-      MAX_ATTEMPTS,
-      now
-    ).run();
+    const results = await db.batch([
+      db.prepare(`
+        UPDATE registration_notification_outbox
+        SET
+          delivery_status = 'FAILED',
+          last_error = 'MAX_ATTEMPTS_EXHAUSTED_AFTER_EXPIRED_LEASE',
+          next_attempt_at = NULL,
+          lease_token = NULL,
+          lease_expires_at = NULL,
+          updated_at = ?
+        WHERE notification_id = ?
+          AND delivery_status = 'PROCESSING'
+          AND attempt_count >= ?
+          AND lease_token = ?
+          AND lease_expires_at = ?
+          AND lease_expires_at <= ?
+      `).bind(
+        now,
+        item.notification_id,
+        MAX_ATTEMPTS,
+        item.lease_token,
+        item.lease_expires_at,
+        now
+      ),
 
-    if (changes(result) !== 1) continue;
-
-    finalized += 1;
-
-    await db.prepare(`
-      INSERT INTO audit_events (
-        audit_event_id,
-        event_category,
-        action,
-        outcome,
-        actor_type,
-        actor_id,
-        entity_type,
-        entity_id,
-        reason,
-        event_data_json,
-        occurred_at
+      db.prepare(`
+        INSERT INTO audit_events (
+          audit_event_id,
+          event_category,
+          action,
+          outcome,
+          actor_type,
+          actor_id,
+          entity_type,
+          entity_id,
+          reason,
+          event_data_json,
+          occurred_at
+        )
+        SELECT
+          ?,
+          'SYSTEM',
+          'REGISTRATION_NOTIFICATION_EXHAUSTED',
+          'FAILED',
+          'SERVICE',
+          ?,
+          'REGISTRATION_NOTIFICATION',
+          ?,
+          'Maximum attempts exhausted after lease expiry',
+          ?,
+          ?
+        WHERE changes() = 1
+      `).bind(
+        crypto.randomUUID(),
+        SERVICE_ACTOR,
+        item.notification_id,
+        JSON.stringify({
+          attemptCount: Number(item.attempt_count),
+          status: "FAILED"
+        }),
+        now
       )
-      VALUES (
-        ?,
-        'SYSTEM',
-        'REGISTRATION_NOTIFICATION_EXHAUSTED',
-        'FAILED',
-        'SERVICE',
-        ?,
-        'REGISTRATION_NOTIFICATION',
-        ?,
-        'Maximum attempts exhausted after lease expiry',
-        ?,
-        ?
-      )
-    `).bind(
-      crypto.randomUUID(),
-      SERVICE_ACTOR,
-      item.notification_id,
-      JSON.stringify({
-        attemptCount: Number(item.attempt_count),
-        status: "FAILED"
-      }),
-      now
-    ).run();
+    ]);
+
+    if (changes(results?.[0]) === 1) {
+      finalized += 1;
+    }
   }
 
   return finalized;
