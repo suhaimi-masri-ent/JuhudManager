@@ -1,0 +1,79 @@
+
+name: Apply JM Core D1 Migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Select database migration action'
+        required: true
+        type: choice
+        options:
+          - NO
+          - APPLY
+        default: NO
+
+permissions:
+  contents: read
+
+concurrency:
+  group: juhudmanager-new-core-d1-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Review and apply New Core D1 migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Check Cloudflare credentials
+        if: ${{ inputs.confirmation == 'APPLY' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN secret"
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_ACCOUNT_ID secret"
+            exit 1
+          fi
+
+      - name: List remote migration status
+        if: ${{ inputs.confirmation == 'APPLY' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler d1 migrations list juhudmanager-core-db \
+            --remote \
+            --config wrangler.jsonc
+
+      - name: Apply pending migrations
+        if: ${{ inputs.confirmation == 'APPLY' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler d1 migrations apply juhudmanager-core-db \
+            --remote \
+            --config wrangler.jsonc
+
+      - name: Migration not authorized
+        if: ${{ inputs.confirmation != 'APPLY' }}
+        run: |
+          echo "No database changes made. Confirmation was not APPLY."
