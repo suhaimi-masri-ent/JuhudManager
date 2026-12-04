@@ -527,3 +527,159 @@ test(
   }
 );
 
+test(
+  "OTP is permanently invalidated after five incorrect attempts",
+  async () => {
+    const fixture = await createFixture();
+
+    try {
+      const {
+        sqlite,
+        db,
+        caseA,
+        claimId,
+        baseTime
+      } = fixture;
+
+      const correctOtp = "482731";
+      const wrongOtp = "111111";
+
+      const challengeId = "five-attempts-otp-challenge";
+
+      const issuedAt = new Date(baseTime);
+      const expiresAt = new Date(
+        baseTime + 5 * 60 * 1000
+      );
+
+      const verificationNow = new Date(
+        baseTime + 2 * 60 * 1000
+      );
+
+      const otpDigest = await createOtpDigest(
+        correctOtp,
+        IDENTITY_SECRET
+      );
+
+      sqlite.prepare(`
+        INSERT INTO registration_email_otp_challenges (
+          challenge_id,
+          case_id,
+          claim_id,
+          otp_digest,
+          issued_at,
+          expires_at,
+          resend_after,
+          attempt_count,
+          delivery_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'SENT')
+      `).run(
+        challengeId,
+        caseA,
+        claimId,
+        otpDigest,
+        issuedAt.toISOString(),
+        expiresAt.toISOString(),
+        new Date(
+          baseTime + 60 * 1000
+        ).toISOString()
+      );
+
+      // Lima percubaan dengan OTP salah.
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        await assert.rejects(
+          () => confirmRegistrationEmailOtp({
+            db,
+            caseId: caseA,
+            otp: wrongOtp,
+            clientIp: "203.0.113.11",
+            otpHmacSecret: IDENTITY_SECRET,
+            rateLimitHmacSecret: IDENTITY_SECRET,
+            journeyAccessHmacSecret: IDENTITY_SECRET,
+            requestId: `wrong-otp-attempt-${attempt}`,
+            now: verificationNow
+          }),
+          error =>
+            error.code === "REGISTRATION_OTP_INCORRECT"
+        );
+      }
+
+      const invalidatedChallenge = sqlite.prepare(`
+        SELECT
+          attempt_count,
+          consumed_at,
+          invalidated_at,
+          invalidation_reason
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+      `).get(challengeId);
+
+      assert.equal(
+        invalidatedChallenge.attempt_count,
+        5
+      );
+
+      assert.equal(
+        invalidatedChallenge.consumed_at,
+        null
+      );
+
+      assert.ok(invalidatedChallenge.invalidated_at);
+
+      assert.equal(
+        invalidatedChallenge.invalidation_reason,
+        "MAXIMUM_ATTEMPTS_REACHED"
+      );
+
+      // OTP yang betul juga mesti ditolak selepas lima kegagalan.
+      await assert.rejects(
+        () => confirmRegistrationEmailOtp({
+          db,
+          caseId: caseA,
+          otp: correctOtp,
+          clientIp: "203.0.113.11",
+          otpHmacSecret: IDENTITY_SECRET,
+          rateLimitHmacSecret: IDENTITY_SECRET,
+          journeyAccessHmacSecret: IDENTITY_SECRET,
+          requestId: "correct-otp-after-lockout",
+          now: verificationNow
+        }),
+        error =>
+          error.code === "REGISTRATION_OTP_NOT_VALID"
+      );
+
+      const finalChallenge = sqlite.prepare(`
+        SELECT
+          attempt_count,
+          consumed_at,
+          invalidated_at,
+          invalidation_reason
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+      `).get(challengeId);
+
+      assert.equal(finalChallenge.attempt_count, 5);
+      assert.equal(finalChallenge.consumed_at, null);
+      assert.ok(finalChallenge.invalidated_at);
+
+      const claim = sqlite.prepare(`
+        SELECT claim_status
+        FROM identity_claims
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(claim.claim_status, "RESERVED");
+
+      const verificationCount = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_verifications
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(verificationCount.total, 0);
+    } finally {
+      fixture.sqlite.close();
+    }
+  }
+);
+
