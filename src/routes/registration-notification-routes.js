@@ -88,6 +88,7 @@ export function registerRegistrationNotificationRoutes(router) {
         encryptionKey: env.REGISTRATION_EMAIL_ENCRYPTION_KEY_V1,
         limit: 10,
         sendEmail: async ({
+          notificationId,
           to,
           notificationType,
           reason,
@@ -97,6 +98,7 @@ export function registerRegistrationNotificationRoutes(router) {
           fromEmail: env.BREVO_FROM_EMAIL,
           fromName: env.BREVO_FROM_NAME || "JuhudManager",
           to,
+          notificationId,
           notificationType,
           reason,
           permittedNextActions
