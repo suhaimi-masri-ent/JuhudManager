@@ -1,4 +1,3 @@
-
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -13,6 +12,7 @@ export async function sendRegistrationDecisionEmail({
   fromEmail,
   fromName = "JuhudManager",
   to,
+  notificationId,
   notificationType,
   reason = null,
   permittedNextActions = []
@@ -24,6 +24,8 @@ export async function sendRegistrationDecisionEmail({
     !fromEmail.trim() ||
     typeof to !== "string" ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) ||
+    typeof notificationId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(notificationId) ||
     ![
       "REGISTRATION_APPROVED",
       "REGISTRATION_REJECTED"
@@ -115,15 +117,39 @@ export async function sendRegistrationDecisionEmail({
         to: [{ email: to }],
         subject,
         htmlContent,
-        textContent
+        textContent,
+        headers: {
+          idempotencyKey: notificationId
+        }
       }),
       signal: AbortSignal.timeout(10000)
     }
   );
 
   if (!response.ok) {
+    let errorPayload = null;
+
+    try {
+      errorPayload = await response.json();
+    } catch {
+      // A non-JSON provider response remains a delivery failure.
+    }
+
+    if (
+      response.status === 400 &&
+      errorPayload?.code === "duplicate_parameter"
+    ) {
+      return {
+        accepted: true,
+        duplicate: true
+      };
+    }
+
     throw new Error("Registration notification delivery failed.");
   }
 
-  return { accepted: true };
+  return {
+    accepted: true,
+    duplicate: false
+  };
 }
