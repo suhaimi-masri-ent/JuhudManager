@@ -48,7 +48,7 @@ router.add("GET", "/health", async ({ env }) => {
   } catch {
     return jsonResponse({
       status: "degraded",
-      service: "juhudmanager-new-core-api",
+      service: "jmc",
       environment: env.APP_ENV || "development",
       database: "unavailable"
     }, 503);
