@@ -1,0 +1,407 @@
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+
+import {
+  getOrCreateEmailClaim
+} from "../src/security/registration-email-otp-claims.js";
+
+import {
+  createLoginEmailFingerprints
+} from "../src/security/identity-fingerprint.js";
+
+const EMAIL = "reusable-applicant@example.test";
+const IDENTITY_SECRET =
+  "registration-claims-integration-secret-at-least-32-bytes";
+
+const KEY_RING = {
+  V1: IDENTITY_SECRET
+};
+
+const migrations = [
+  "0002_core_entities.sql",
+  "0003_registration_cases.sql",
+  "0004_identity_registry.sql",
+  "0005_case_identity_links.sql",
+  "0008_audit_and_idempotency.sql",
+  "0015_registration_lifecycle_foundation.sql",
+  "0019_registration_email_otp.sql"
+].map(name =>
+  readFileSync(
+    new URL(`../migrations/${name}`, import.meta.url),
+    "utf8"
+  )
+);
+
+class D1Statement {
+  constructor(db, sql) {
+    this.db = db;
+    this.sql = sql;
+    this.values = [];
+  }
+
+  bind(...values) {
+    this.values = values;
+    return this;
+  }
+
+  async first() {
+    return this.db.prepare(this.sql).get(...this.values) ?? null;
+  }
+
+  async all() {
+    return {
+      results: this.db.prepare(this.sql).all(...this.values)
+    };
+  }
+
+  async run() {
+    const result = this.db.prepare(this.sql).run(...this.values);
+
+    return {
+      meta: {
+        changes: Number(result.changes)
+      }
+    };
+  }
+}
+
+class SQLiteD1 {
+  constructor(sqlite) {
+    this.sqlite = sqlite;
+  }
+
+  prepare(sql) {
+    return new D1Statement(this.sqlite, sql);
+  }
+
+  async batch(statements) {
+    this.sqlite.exec("BEGIN IMMEDIATE");
+
+    try {
+      const results = statements.map(statement => {
+        const prepared = this.sqlite.prepare(statement.sql);
+
+        if (/\bRETURNING\b/i.test(statement.sql)) {
+          return {
+            results: prepared.all(...statement.values)
+          };
+        }
+
+        const result = prepared.run(...statement.values);
+
+        return {
+          meta: {
+            changes: Number(result.changes)
+          }
+        };
+      });
+
+      this.sqlite.exec("COMMIT");
+      return results;
+    } catch (error) {
+      this.sqlite.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
+
+async function createFixture() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON");
+
+  for (const migration of migrations) {
+    sqlite.exec(migration);
+  }
+
+  const db = new SQLiteD1(sqlite);
+
+  const individualA = "individual-expired-claim";
+  const individualB = "individual-new-registration";
+
+  const caseA = "case-expired-claim";
+  const caseB = "case-new-registration";
+
+  const claimId = "claim-expired-email";
+
+  const baseTime = Date.now();
+  const reservedAt = new Date(baseTime).toISOString();
+
+  // The claim is valid when its original case link is created.
+  const claimExpiresAt = new Date(
+    baseTime + 10 * 60 * 1000
+  ).toISOString();
+
+  // Simulate a request after the 15-minute reservation window.
+  const retryAt = new Date(
+    baseTime + 16 * 60 * 1000
+  );
+
+  for (const individualId of [individualA, individualB]) {
+    sqlite.prepare(`
+      INSERT INTO individuals (
+        individual_id,
+        individual_status,
+        created_by,
+        updated_by
+      )
+      VALUES (?, 'ACTIVE', 'test', 'test')
+    `).run(individualId);
+  }
+
+  for (const [caseId, individualId] of [
+    [caseA, individualA],
+    [caseB, individualB]
+  ]) {
+    sqlite.prepare(`
+      INSERT INTO registration_cases (
+        case_id,
+        individual_id,
+        registration_status,
+        created_by,
+        updated_by
+      )
+      VALUES (?, ?, 'EMAIL_VERIFICATION_PENDING', 'test', 'test')
+    `).run(caseId, individualId);
+
+    sqlite.prepare(`
+      INSERT INTO registration_case_profiles (
+        case_id,
+        registration_method,
+        issuing_country_code,
+        workflow_stage
+      )
+      VALUES (?, 'METHOD_A', NULL, 'AWAITING_EMAIL_VERIFICATION')
+    `).run(caseId);
+  }
+
+  sqlite.prepare(`
+    INSERT INTO identity_claims (
+      claim_id,
+      individual_id,
+      identity_type,
+      issuer_scope,
+      claim_status,
+      reserved_at,
+      expires_at,
+      created_by,
+      updated_by
+    )
+    VALUES (
+      ?, ?, 'LOGIN_EMAIL', 'GLOBAL', 'RESERVED',
+      ?, ?, 'test', 'test'
+    )
+  `).run(
+    claimId,
+    individualA,
+    reservedAt,
+    claimExpiresAt
+  );
+
+  const fingerprints = await createLoginEmailFingerprints(
+    EMAIL,
+    KEY_RING,
+    { issuerScope: "GLOBAL" }
+  );
+
+  for (const item of fingerprints) {
+    const fingerprintId = crypto.randomUUID();
+
+    sqlite.prepare(`
+      INSERT INTO identity_fingerprints (
+        fingerprint_id,
+        claim_id,
+        key_version,
+        fingerprint,
+        normalization_version
+      )
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      fingerprintId,
+      claimId,
+      item.keyVersion,
+      item.fingerprint,
+      item.normalizationVersion
+    );
+
+    sqlite.prepare(`
+      INSERT INTO identity_claim_slots (
+        slot_id,
+        claim_id,
+        fingerprint_id,
+        key_version,
+        fingerprint,
+        identity_type,
+        issuer_scope
+      )
+      VALUES (?, ?, ?, ?, ?, 'LOGIN_EMAIL', 'GLOBAL')
+    `).run(
+      crypto.randomUUID(),
+      claimId,
+      fingerprintId,
+      item.keyVersion,
+      item.fingerprint
+    );
+  }
+
+  const oldLinkId = "link-expired-email";
+
+  sqlite.prepare(`
+    INSERT INTO case_identity_claims (
+      link_id,
+      case_id,
+      claim_id,
+      individual_id,
+      link_purpose,
+      created_by,
+      updated_by
+    )
+    VALUES (
+      ?, ?, ?, ?,
+      'PRIMARY_IDENTITY',
+      'test',
+      'test'
+    )
+  `).run(
+    oldLinkId,
+    caseA,
+    claimId,
+    individualA
+  );
+
+  return {
+    sqlite,
+    db,
+    caseB,
+    individualB,
+    claimId,
+    oldLinkId,
+    retryAt,
+    fingerprints
+  };
+}
+
+test(
+  "Expired email reservation can be released and reused by a new Individual",
+  async () => {
+    const fixture = await createFixture();
+
+    try {
+      const {
+        sqlite,
+        db,
+        caseB,
+        individualB,
+        claimId,
+        oldLinkId,
+        retryAt,
+        fingerprints
+      } = fixture;
+
+      const newClaimId = await getOrCreateEmailClaim({
+        db,
+        registration: {
+          case_id: caseB,
+          individual_id: individualB
+        },
+        fingerprints,
+        now: retryAt,
+        requestId: "request-email-reuse-test"
+      });
+
+      assert.ok(newClaimId);
+      assert.notEqual(newClaimId, claimId);
+
+      const oldClaim = sqlite.prepare(`
+        SELECT claim_status
+        FROM identity_claims
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(oldClaim.claim_status, "EXPIRED");
+
+      const oldLink = sqlite.prepare(`
+        SELECT
+          link_status,
+          release_reason,
+          released_at
+        FROM case_identity_claims
+        WHERE link_id = ?
+      `).get(oldLinkId);
+
+      assert.equal(oldLink.link_status, "RELEASED");
+      assert.equal(
+        oldLink.release_reason,
+        "RESERVATION_EXPIRED"
+      );
+      assert.ok(oldLink.released_at);
+
+      const oldSlots = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_claim_slots
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(oldSlots.total, 0);
+
+      const newClaim = sqlite.prepare(`
+        SELECT
+          individual_id,
+          identity_type,
+          issuer_scope,
+          claim_status
+        FROM identity_claims
+        WHERE claim_id = ?
+      `).get(newClaimId);
+
+      assert.equal(newClaim.individual_id, individualB);
+      assert.equal(newClaim.identity_type, "LOGIN_EMAIL");
+      assert.equal(newClaim.issuer_scope, "GLOBAL");
+      assert.equal(newClaim.claim_status, "RESERVED");
+
+      const newSlots = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_claim_slots
+        WHERE claim_id = ?
+      `).get(newClaimId);
+
+      assert.equal(
+        newSlots.total,
+        fingerprints.length
+      );
+
+      const newLink = sqlite.prepare(`
+        SELECT link_status, link_purpose
+        FROM case_identity_claims
+        WHERE case_id = ?
+          AND claim_id = ?
+      `).get(caseB, newClaimId);
+
+      assert.ok(newLink);
+      assert.equal(newLink.link_status, "ACTIVE");
+      assert.equal(newLink.link_purpose, "PRIMARY_IDENTITY");
+
+      const expiryEvent = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_claim_events
+        WHERE claim_id = ?
+          AND event_type = 'RESERVATION_EXPIRED'
+      `).get(claimId);
+
+      assert.equal(expiryEvent.total, 1);
+
+      const auditEvent = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM audit_events
+        WHERE entity_id = ?
+          AND action = 'REGISTRATION_EMAIL_RESERVATION_EXPIRED'
+      `).get(claimId);
+
+      assert.equal(auditEvent.total, 1);
+    } finally {
+      fixture.sqlite.close();
+    }
+  }
+);
