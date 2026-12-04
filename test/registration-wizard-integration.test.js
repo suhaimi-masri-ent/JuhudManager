@@ -17,10 +17,12 @@ const JOURNEY_SECRET =
   "registration-journey-secret-for-integration-tests";
 
 const migrations = [
+const migrations = [
   "0002_core_entities.sql",
   "0003_registration_cases.sql",
   "0004_identity_registry.sql",
   "0005_case_identity_links.sql",
+  "0006_assistance_and_appeals.sql",
   "0007_account_linking.sql",
   "0008_audit_and_idempotency.sql",
   "0009_user_authentication.sql",
