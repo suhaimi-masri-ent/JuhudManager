@@ -338,191 +338,6 @@ async function loadEligibleCase(db, caseId) {
   return registration;
 }
 
-async function getOrCreateEmailClaim({
-  db,
-  registration,
-  fingerprints,
-  now
-}) {
-  const conditions = fingerprints.map(
-    () => "(s.key_version = ? AND s.fingerprint = ?)"
-  );
-
-  const bindings = [];
-
-  for (const item of fingerprints) {
-    bindings.push(item.keyVersion, item.fingerprint);
-  }
-
-  const existing = await db.prepare(`
-    SELECT DISTINCT
-      ic.claim_id,
-      ic.individual_id,
-      ic.claim_status,
-      ic.expires_at
-    FROM identity_claim_slots s
-    JOIN identity_claims ic
-      ON ic.claim_id = s.claim_id
-    WHERE s.identity_type = 'LOGIN_EMAIL'
-      AND s.issuer_scope = 'GLOBAL'
-      AND (${conditions.join(" OR ")})
-    LIMIT 2
-  `).bind(...bindings).all();
-
-  const matches = existing.results ?? [];
-
-  if (matches.length > 1) {
-    throw new AppError(
-      "EMAIL_IDENTITY_AMBIGUOUS",
-      "Identiti e-mel tidak dapat disahkan.",
-      409
-    );
-  }
-
-  let claimId;
-
-  const statements = [];
-
-  if (matches.length === 1) {
-    const claim = matches[0];
-
-    if (
-      claim.individual_id !== registration.individual_id ||
-      claim.claim_status !== "RESERVED" ||
-      !claim.expires_at ||
-      new Date(claim.expires_at).getTime() <= new Date(now).getTime()
-    ) {
-      throw new AppError(
-        "EMAIL_IDENTITY_UNAVAILABLE",
-        "Alamat e-mel ini tidak boleh digunakan untuk pendaftaran tersebut.",
-        409
-      );
-    }
-
-    claimId = claim.claim_id;
-
-    const stored = await db.prepare(`
-      SELECT COUNT(*) AS match_count
-      FROM identity_fingerprints
-      WHERE claim_id = ?
-      AND (
-        ${fingerprints.map(() => "(key_version = ? AND fingerprint = ?)").join(" OR ")}
-      )
-    `).bind(
-      claimId,
-      ...fingerprints.flatMap(item => [
-        item.keyVersion,
-        item.fingerprint
-      ])
-    ).first();
-
-    if ((stored?.match_count ?? 0) !== fingerprints.length) {
-      throw new AppError(
-        "EMAIL_IDENTITY_MISMATCH",
-        "Alamat e-mel berbeza daripada permintaan pengesahan terdahulu.",
-        409
-      );
-    }
-  } else {
-    claimId = id();
-
-    const reservedAt = timestamp(now);
-    const expiresAt = new Date(
-      new Date(now).getTime() + 15 * 60 * 1000
-    ).toISOString();
-
-    statements.push(
-      db.prepare(`
-        INSERT INTO identity_claims (
-          claim_id,
-          individual_id,
-          identity_type,
-          issuer_scope,
-          claim_status,
-          reserved_at,
-          expires_at,
-          created_by,
-          updated_by
-        )
-        VALUES (?, ?, 'LOGIN_EMAIL', 'GLOBAL', 'RESERVED', ?, ?, ?, ?)
-      `).bind(
-        claimId,
-        registration.individual_id,
-        reservedAt,
-        expiresAt,
-        "registration-email-verification",
-        "registration-email-verification"
-      )
-    );
-
-    for (const item of fingerprints) {
-      const fingerprintId = id();
-
-      statements.push(
-        db.prepare(`
-          INSERT INTO identity_fingerprints (
-            fingerprint_id,
-            claim_id,
-            key_version,
-            fingerprint,
-            normalization_version
-          )
-          VALUES (?, ?, ?, ?, ?)
-        `).bind(
-          fingerprintId,
-          claimId,
-          item.keyVersion,
-          item.fingerprint,
-          item.normalizationVersion
-        )
-      );
-
-      statements.push(
-        db.prepare(`
-          INSERT INTO identity_claim_slots (
-            slot_id,
-            claim_id,
-            fingerprint_id,
-            key_version,
-            fingerprint,
-            identity_type,
-            issuer_scope
-          )
-          VALUES (?, ?, ?, ?, ?, 'LOGIN_EMAIL', 'GLOBAL')
-        `).bind(
-          id(),
-          claimId,
-          fingerprintId,
-          item.keyVersion,
-          item.fingerprint
-        )
-      );
-    }
-  }
-
-  const existingLink = await db.prepare(`
-    SELECT link_id
-    FROM case_identity_claims
-    WHERE case_id = ?
-      AND claim_id = ?
-      AND link_purpose = 'PRIMARY_IDENTITY'
-      AND link_status = 'ACTIVE'
-    LIMIT 1
-  `).bind(registration.case_id, claimId).first();
-
-  if (!existingLink) {
-    const linkId = id();
-    const createdAt = timestamp(now);
-
-    statements.push(
-      db.prepare(`
-        INSERT INTO case_identity_claims (
-          link_id,
-          case_id,
-          claim_id,
-          individual_id,
-          link_purpose,
-          created_by,
 
 async function expireReservedEmailClaim({
   db,
@@ -533,8 +348,7 @@ async function expireReservedEmailClaim({
   const expiredAt = timestamp(now);
   const service = "registration-email-verification";
 
-  // A challenge that is still usable must retain its claim,
-  // even when the original reservation expiry has passed.
+  // Keep the claim while a usable OTP challenge still exists.
   const activeChallenge = await db.prepare(`
     SELECT challenge_id
     FROM registration_email_otp_challenges
@@ -984,6 +798,7 @@ async function getOrCreateEmailClaim({
   return claimId;
 }
 
+
 export async function requestRegistrationEmailOtp({
   db,
   caseId,
@@ -1180,7 +995,7 @@ export async function confirmRegistrationEmailOtp({
     journeyAccessHmacSecret,
     "Registration journey access HMAC secret"
   );
-  
+
   const idCase = typeof caseId === "string" ? caseId.trim() : "";
 
   if (!idCase) {
@@ -1311,17 +1126,17 @@ export async function confirmRegistrationEmailOtp({
         token: randomJourneyAccessToken()
       }
     : null;
-  
+
   if (journeyAccess) {
     journeyAccess.digest = await createJourneyAccessDigest(
       journeyAccess.token,
       journeyAccessHmacSecret
     );
-  
+
     journeyAccess.expiresAt = new Date(
       new Date(verifiedAt).getTime() + 30 * 24 * 60 * 60 * 1000
     ).toISOString();
-  }  
+  }
 
   const statements = [
     db.prepare(`
@@ -1586,41 +1401,42 @@ export async function confirmRegistrationEmailOtp({
       idCase,
       verificationId
     )
-];
+  ];
 
-if (journeyAccess) {
-  statements.push(
-    db.prepare(`
-      INSERT INTO registration_journey_access_tokens (
-        access_token_id,
-        case_id,
-        token_digest,
-        issued_at,
-        expires_at
+  if (journeyAccess) {
+    statements.push(
+      db.prepare(`
+        INSERT INTO registration_journey_access_tokens (
+          access_token_id,
+          case_id,
+          token_digest,
+          issued_at,
+          expires_at
+        )
+        SELECT ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1
+          FROM registration_cases c
+          JOIN registration_case_profiles p
+            ON p.case_id = c.case_id
+          WHERE c.case_id = ?
+            AND c.registration_status = 'SUBMITTED'
+            AND p.registration_method = 'METHOD_A'
+            AND p.workflow_stage = 'PENDING_REVIEW'
+        )
+      `).bind(
+        journeyAccess.accessTokenId,
+        idCase,
+        journeyAccess.digest,
+        verifiedAt,
+        journeyAccess.expiresAt,
+        idCase
       )
-      SELECT ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM registration_cases c
-        JOIN registration_case_profiles p
-          ON p.case_id = c.case_id
-        WHERE c.case_id = ?
-          AND c.registration_status = 'SUBMITTED'
-          AND p.registration_method = 'METHOD_A'
-          AND p.workflow_stage = 'PENDING_REVIEW'
-      )
-    `).bind(
-      journeyAccess.accessTokenId,
-      idCase,
-      journeyAccess.digest,
-      verifiedAt,
-      journeyAccess.expiresAt,
-      idCase
-    )
-  );
-}
+    );
+  }
 
-await db.batch(statements);
+  await db.batch(statements);
+
   const finalState = await db.prepare(`
     SELECT
       c.registration_status,
