@@ -72,6 +72,84 @@ function parsePayload(value) {
   return payload;
 }
 
+async function finalizeExpiredExhaustedLeases(db, now) {
+  const expired = await db.prepare(`
+    SELECT notification_id, attempt_count
+    FROM registration_notification_outbox
+    WHERE delivery_status = 'PROCESSING'
+      AND attempt_count >= ?
+      AND lease_expires_at <= ?
+  `).bind(MAX_ATTEMPTS, now).all();
+
+  let finalized = 0;
+
+  for (const item of expired.results || []) {
+    const result = await db.prepare(`
+      UPDATE registration_notification_outbox
+      SET
+        delivery_status = 'FAILED',
+        last_error = 'MAX_ATTEMPTS_EXHAUSTED_AFTER_EXPIRED_LEASE',
+        next_attempt_at = NULL,
+        lease_token = NULL,
+        lease_expires_at = NULL,
+        updated_at = ?
+      WHERE notification_id = ?
+        AND delivery_status = 'PROCESSING'
+        AND attempt_count >= ?
+        AND lease_expires_at <= ?
+    `).bind(
+      now,
+      item.notification_id,
+      MAX_ATTEMPTS,
+      now
+    ).run();
+
+    if (changes(result) !== 1) continue;
+
+    finalized += 1;
+
+    await db.prepare(`
+      INSERT INTO audit_events (
+        audit_event_id,
+        event_category,
+        action,
+        outcome,
+        actor_type,
+        actor_id,
+        entity_type,
+        entity_id,
+        reason,
+        event_data_json,
+        occurred_at
+      )
+      VALUES (
+        ?,
+        'SYSTEM',
+        'REGISTRATION_NOTIFICATION_EXHAUSTED',
+        'FAILED',
+        'SERVICE',
+        ?,
+        'REGISTRATION_NOTIFICATION',
+        ?,
+        'Maximum attempts exhausted after lease expiry',
+        ?,
+        ?
+      )
+    `).bind(
+      crypto.randomUUID(),
+      SERVICE_ACTOR,
+      item.notification_id,
+      JSON.stringify({
+        attemptCount: Number(item.attempt_count),
+        status: "FAILED"
+      }),
+      now
+    ).run();
+  }
+
+  return finalized;
+}
+
 async function claimNextNotification(db, now) {
   const candidate = await db.prepare(`
     SELECT notification_id
@@ -344,11 +422,18 @@ export async function processRegistrationNotificationBatch({
   }
 
   const occurredAt = iso(now);
+
+  const recovered = await finalizeExpiredExhaustedLeases(
+    db,
+    occurredAt
+  );
+
   const summary = {
     claimed: 0,
     sent: 0,
     failed: 0,
-    cancelled: 0
+    cancelled: 0,
+    recovered
   };
 
   for (let index = 0; index < limit; index += 1) {
@@ -368,14 +453,13 @@ export async function processRegistrationNotificationBatch({
         db,
         notificationId: claim.notificationId,
         leaseToken: claim.leaseToken,
-        status: "FAILED",
+        status: "CANCELLED",
         now: occurredAt,
         attemptCount: 1,
-        errorCode: "VERIFIED_EMAIL_RECIPIENT_UNAVAILABLE",
-        nextAttemptAt: retryAt(occurredAt, 1)
+        errorCode: "VERIFIED_EMAIL_RECIPIENT_UNAVAILABLE"
       });
 
-      summary.failed += 1;
+      summary.cancelled += 1;
       continue;
     }
 
@@ -399,32 +483,38 @@ export async function processRegistrationNotificationBatch({
       continue;
     }
 
+    let recipient;
+
     try {
-      const recipient = await decryptRegistrationEmail({
+      recipient = await decryptRegistrationEmail({
         nonce: notification.nonce,
         ciphertext: notification.ciphertext,
         caseId: notification.case_id,
         claimId: notification.claim_id,
         key: encryptionKey
       });
+    } catch {
+      await finishNotification({
+        db,
+        notificationId: claim.notificationId,
+        leaseToken: claim.leaseToken,
+        status: "CANCELLED",
+        now: occurredAt,
+        attemptCount,
+        errorCode: "NOTIFICATION_RECIPIENT_DECRYPTION_FAILED"
+      });
 
+      summary.cancelled += 1;
+      continue;
+    }
+
+    try {
       await sendEmail({
         to: recipient,
         notificationType: notification.notification_type,
         reason: payload.reason || null,
         permittedNextActions: payload.permittedNextActions
       });
-
-      await finishNotification({
-        db,
-        notificationId: claim.notificationId,
-        leaseToken: claim.leaseToken,
-        status: "SENT",
-        now: occurredAt,
-        attemptCount
-      });
-
-      summary.sent += 1;
     } catch {
       const nextAttemptAt =
         attemptCount < MAX_ATTEMPTS
@@ -443,7 +533,21 @@ export async function processRegistrationNotificationBatch({
       });
 
       summary.failed += 1;
+      continue;
     }
+
+    // Provider accepted the email. Do not classify a later D1
+    // persistence failure as a provider delivery failure.
+    await finishNotification({
+      db,
+      notificationId: claim.notificationId,
+      leaseToken: claim.leaseToken,
+      status: "SENT",
+      now: occurredAt,
+      attemptCount
+    });
+
+    summary.sent += 1;
   }
 
   return {
