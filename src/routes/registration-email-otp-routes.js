@@ -1,4 +1,3 @@
-
 import { AppError } from "../core/errors.js";
 import { jsonResponse, readJsonObject } from "../core/http.js";
 
@@ -60,23 +59,29 @@ export function registerRegistrationEmailOtpRoutes(router) {
         rateLimitHmacSecret:
           env.REGISTRATION_EMAIL_OTP_RATE_LIMIT_HMAC_SECRET,
         requestId,
-        sendEmail: async ({ to, otp, expiresInMinutes }) => {
-          const challenge = await env.DB.prepare(`
-            SELECT claim_id
-            FROM registration_email_otp_challenges
-            WHERE case_id = ?
-            ORDER BY issued_at DESC
-            LIMIT 1
-          `).bind(body.caseId).first();
 
-          if (!challenge?.claim_id) {
-            throw new Error("Registration OTP claim was not found.");
+        sendEmail: async ({
+          to,
+          otp,
+          expiresInMinutes,
+          challengeId,
+          claimId
+        }) => {
+          if (
+            typeof challengeId !== "string" ||
+            !challengeId ||
+            typeof claimId !== "string" ||
+            !claimId
+          ) {
+            throw new Error(
+              "Registration OTP challenge identity is unavailable."
+            );
           }
 
           const encrypted = await encryptRegistrationEmail({
             email: to,
             caseId: body.caseId,
-            claimId: challenge.claim_id,
+            claimId,
             key: env.REGISTRATION_EMAIL_ENCRYPTION_KEY_V1
           });
 
@@ -94,7 +99,7 @@ export function registerRegistrationEmailOtpRoutes(router) {
           `).bind(
             crypto.randomUUID(),
             body.caseId,
-            challenge.claim_id,
+            claimId,
             encrypted.encryptionAlgorithm,
             encrypted.keyVersion,
             encrypted.nonce,
