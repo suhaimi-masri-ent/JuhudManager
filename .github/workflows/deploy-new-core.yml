@@ -5,10 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: Type DEPLOY to authorize deployment
+        description: 'Select deployment action'
         required: true
+        type: choice
+        options: 
+          - NO
+          - DEPLOY
         default: NO
-        type: string
 
 permissions:
   contents: read
