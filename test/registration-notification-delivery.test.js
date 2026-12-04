@@ -497,6 +497,74 @@ test("Expired fifth attempt is finalized and audited", async () => {
   }
 });
 
+
+test("Expired exhausted lease remains unchanged if audit insertion fails", async () => {
+  const fixture = await createFixture();
+
+  try {
+    fixture.sqlite.exec(`
+      CREATE TRIGGER test_fail_notification_audit
+      BEFORE INSERT ON audit_events
+      WHEN NEW.action = 'REGISTRATION_NOTIFICATION_EXHAUSTED'
+      BEGIN
+        SELECT RAISE(ABORT, 'Simulated audit insertion failure');
+      END;
+    `);
+
+    fixture.sqlite.prepare(`
+      UPDATE registration_notification_outbox
+      SET
+        delivery_status = 'PROCESSING',
+        attempt_count = 5,
+        lease_token = 'expired-lease',
+        lease_expires_at = '2099-01-01T11:59:00.000Z',
+        updated_at = '2099-01-01T11:59:00.000Z'
+      WHERE notification_id = 'notification-1'
+    `).run();
+
+    await assert.rejects(
+      processRegistrationNotificationBatch({
+        db: fixture.db,
+        encryptionKey: KEY,
+        now: NOW,
+        sendEmail: async () => {
+          assert.fail("An exhausted notification must not be sent.");
+        }
+      }),
+      /Simulated audit insertion failure/
+    );
+
+    const saved = fixture.sqlite.prepare(`
+      SELECT
+        delivery_status,
+        attempt_count,
+        lease_token,
+        lease_expires_at
+      FROM registration_notification_outbox
+      WHERE notification_id = 'notification-1'
+    `).get();
+
+    assert.equal(saved.delivery_status, "PROCESSING");
+    assert.equal(saved.attempt_count, 5);
+    assert.equal(saved.lease_token, "expired-lease");
+    assert.equal(
+      saved.lease_expires_at,
+      "2099-01-01T11:59:00.000Z"
+    );
+
+    const audit = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM audit_events
+      WHERE action = 'REGISTRATION_NOTIFICATION_EXHAUSTED'
+    `).get();
+
+    assert.equal(audit.total, 0);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+
 test("Database SENT persistence failure is not treated as provider failure", async () => {
   const fixture = await createFixture();
   let sendCount = 0;
