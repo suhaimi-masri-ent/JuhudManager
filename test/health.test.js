@@ -26,13 +26,13 @@ test("GET /health confirms D1 connection", async () => {
   const body = await response.json();
 
   assert.equal(body.status, "ok");
-  assert.equal(body.service, "juhudmanager-new-core-api");
+  assert.equal(body.service, "jmc");
   assert.equal(body.environment, "test");
   assert.equal(body.database, "connected");
 });
 
 test("GET /health reports unavailable when D1 binding is missing", async () => {
-  const request = new Request("https://example.test/health");
+  const request = new Request("https://jmc.bitsuhami.workers.dev/health");
 
   const response = await worker.fetch(request, {
     APP_ENV: "test"
@@ -47,7 +47,7 @@ test("GET /health reports unavailable when D1 binding is missing", async () => {
 });
 
 test("GET /health reports unavailable when D1 query fails", async () => {
-  const request = new Request("https://example.test/health");
+  const request = new Request("https://jmc.bitsuhami.workers.dev/health");
 
   const response = await worker.fetch(request, {
     APP_ENV: "test",
