@@ -1,5 +1,5 @@
 
-name: Deploy JuhudManager New Core API
+name: Deploy JM Core Worker
 
 on:
   workflow_dispatch:
