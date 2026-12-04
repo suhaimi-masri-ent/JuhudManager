@@ -64,7 +64,11 @@ registerRegistrationAssistanceRoutes(router);
 registerRegistrationCreationRoutes(router);
 
 const ALLOWED_METHODS = ["GET", "POST", "PATCH", "OPTIONS"];
-const ALLOWED_HEADERS = ["content-type", "authorization"];
+const ALLOWED_HEADERS = [
+  "content-type",
+  "authorization",
+  "idempotency-key"
+];
 
 function getCorsHeaders(request, env) {
   const origin = request.headers.get("Origin");
