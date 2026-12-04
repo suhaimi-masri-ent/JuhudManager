@@ -111,6 +111,8 @@ export function registerRegistrationEmailOtpRoutes(router) {
         otpHmacSecret: env.REGISTRATION_EMAIL_OTP_HMAC_SECRET,
         rateLimitHmacSecret:
           env.REGISTRATION_EMAIL_OTP_RATE_LIMIT_HMAC_SECRET,
+        journeyAccessHmacSecret:
+          env.REGISTRATION_JOURNEY_ACCESS_HMAC_SECRET,
         requestId
       });
 
