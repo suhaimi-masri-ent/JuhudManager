@@ -218,31 +218,14 @@ async function authorizeAdmin({
     role.country_code === null
   );
 
-  const hasAdminRole = roles.some(role =>
-    role.role_code === "ADMIN" ||
-    role.role_code === "SUPER_ADMIN"
-  );
-
-  if (!hasAdminRole) {
-    return null;
-  }
-
   if (caseRow.registration_method === "METHOD_A") {
     if (!isSuperAdmin) {
-      throw new AppError(
-        "SUPER_ADMIN_REQUIRED",
-        "Kuasa SUPER_ADMIN diperlukan untuk melihat pendaftaran Method A.",
-        403
-      );
+      return null;
     }
   } else if (
     !canAccessCountry(roles, caseRow.issuing_country_code)
   ) {
-    throw new AppError(
-      "COUNTRY_ADMIN_REQUIRED",
-      "Tiada kuasa untuk negara pendaftaran ini.",
-      403
-    );
+    return null;
   }
 
   return {
