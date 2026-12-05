@@ -179,6 +179,21 @@ async function createFixture({
     registrationMethod === "METHOD_B" ? "MY" : null
   );
 
+  if (registrationMethod === "METHOD_B") {
+    sqlite.prepare(`
+      INSERT INTO method_b_applicant_access_tokens (
+        case_id,
+        token_digest,
+        issued_at
+      )
+      VALUES (?, ?, ?)
+    `).run(
+      caseId,
+      "a".repeat(64),
+      NOW.toISOString()
+    );
+  }
+  
   sqlite.prepare(`
     INSERT INTO identity_claims (
       claim_id,
@@ -491,6 +506,17 @@ test("Method B applicant can activate using verified CONTACT email", async () =>
 
     assert.equal(profile.registration_method, "METHOD_B");
     assert.equal(profile.workflow_stage, "COMPLETED");
+    const applicantAccess = fixture.sqlite.prepare(`
+      SELECT revoked_at, revocation_reason
+      FROM method_b_applicant_access_tokens
+      WHERE case_id = ?
+    `).get(fixture.caseId);
+
+    assert.ok(applicantAccess.revoked_at);
+    assert.equal(
+      applicantAccess.revocation_reason,
+      "ACCOUNT_ACTIVATED"
+    );    
   } finally {
     fixture.sqlite.close();
   }
