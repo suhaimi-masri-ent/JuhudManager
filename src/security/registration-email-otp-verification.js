@@ -460,6 +460,19 @@ export async function confirmRegistrationEmailOtp({
       SELECT ?, ?, ?, ?, ?
       WHERE EXISTS (
         SELECT 1
+        FROM identity_verifications
+        WHERE verification_id = ?
+          AND claim_id = ?
+          AND verification_status = 'SUCCESS'
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+          AND consumed_request_id = ?
+      )
+      AND EXISTS (
+        SELECT 1
         FROM registration_cases c
         JOIN registration_case_profiles p
           ON p.case_id = c.case_id
@@ -474,17 +487,29 @@ export async function confirmRegistrationEmailOtp({
       journeyAccess.digest,
       verifiedAt,
       journeyAccess.expiresAt,
+      verificationId,
+      challenge.claim_id,
+      challenge.challenge_id,
+      attemptId,
       idCase
     )
   );
-
+  
   await db.batch(statements);
 
   const finalState = await db.prepare(`
     SELECT
       c.registration_status,
       p.workflow_stage,
-      ic.claim_status
+      ic.claim_status,
+      (
+        SELECT COUNT(*)
+        FROM registration_journey_access_tokens
+        WHERE access_token_id = ?
+          AND case_id = ?
+          AND token_digest = ?
+          AND expires_at > ?
+      ) AS journey_access_created
     FROM registration_cases c
     JOIN registration_case_profiles p
       ON p.case_id = c.case_id
@@ -493,15 +518,20 @@ export async function confirmRegistrationEmailOtp({
     WHERE c.case_id = ?
     LIMIT 1
   `).bind(
+    journeyAccess.accessTokenId,
+    idCase,
+    journeyAccess.digest,
+    verifiedAt,
     challenge.claim_id,
     idCase
   ).first();
-
+  
   if (
     !finalState ||
     finalState.registration_status !== "SUBMITTED" ||
     finalState.workflow_stage !== "PENDING_REVIEW" ||
-    finalState.claim_status !== "VERIFIED"
+    finalState.claim_status !== "VERIFIED" ||
+    Number(finalState.journey_access_created) !== 1
   ) {
     throw new AppError(
       "REGISTRATION_OTP_VERIFICATION_CONFLICT",
