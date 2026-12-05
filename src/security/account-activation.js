@@ -323,6 +323,8 @@ async function findVerifiedEmailClaim({
       ON ic.claim_id = s.claim_id
     JOIN case_identity_claims cic
       ON cic.claim_id = ic.claim_id
+    JOIN registration_case_profiles p
+      ON p.case_id = cic.case_id
     WHERE s.identity_type = 'LOGIN_EMAIL'
       AND s.issuer_scope = 'GLOBAL'
       AND (${conditions.join(" OR ")})
@@ -332,8 +334,18 @@ async function findVerifiedEmailClaim({
       AND ic.issuer_scope = 'GLOBAL'
       AND cic.case_id = ?
       AND cic.individual_id = ?
-      AND cic.link_purpose = 'PRIMARY_IDENTITY'
       AND cic.link_status = 'ACTIVE'
+      AND (
+        (
+          p.registration_method = 'METHOD_A'
+          AND cic.link_purpose = 'PRIMARY_IDENTITY'
+        )
+        OR
+        (
+          p.registration_method = 'METHOD_B'
+          AND cic.link_purpose = 'CONTACT'
+        )
+      )
       AND EXISTS (
         SELECT 1
         FROM identity_verifications iv
