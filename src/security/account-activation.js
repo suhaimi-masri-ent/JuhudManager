@@ -1,13 +1,10 @@
-
 import { AppError } from "../core/errors.js";
 import {
   createLoginEmailFingerprints,
   normalizeLoginEmail
 } from "./identity-fingerprint.js";
 import { hashPassword } from "./password-hasher.js";
-import {
-  revokeMethodBApplicantAccess
-} from "./method-b-applicant-access.js";
+
 
 const TOKEN_TTL_MINUTES = 30;
 const RESEND_DELAY_SECONDS = 60;
@@ -1100,9 +1097,21 @@ const tokenMatch =
       requestId,
       eventData,
       occurredAt
+    ),
+
+    db.prepare(`
+      UPDATE method_b_applicant_access_tokens
+      SET
+        revoked_at = ?,
+        revocation_reason = 'ACCOUNT_ACTIVATED'
+      WHERE case_id = ?
+        AND revoked_at IS NULL
+    `).bind(
+      occurredAt,
+      activation.case_id
     )
   ];
-
+  
   try {
     // D1 batch executes these statements transactionally.
     // Any constraint or trigger failure must roll back the entire batch.
@@ -1115,12 +1124,6 @@ const tokenMatch =
     );
   }
 
-  await revokeMethodBApplicantAccess({
-    db,
-    caseId: activation.case_id,
-    now,
-    reason: "ACCOUNT_ACTIVATED"
-  });
 
   return {
     success: true,
