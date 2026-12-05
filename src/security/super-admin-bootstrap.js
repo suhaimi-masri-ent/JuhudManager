@@ -210,6 +210,7 @@ export async function requestSuperAdminBootstrapOtp({
   clientIp,
   otpHmacSecret,
   rateLimitHmacSecret,
+  identityKeyRing,
   sendEmail,
   requestId = null,
   now = new Date()
@@ -272,16 +273,12 @@ export async function requestSuperAdminBootstrapOtp({
     );
   }
 
-  const keyRing = {
-    V1: rateLimitHmacSecret
-  };
-
   const fingerprints = await createLoginEmailFingerprints(
     email,
-    keyRing,
+    identityKeyRing,
     { issuerScope: "GLOBAL" }
   );
-
+  
   const conditions = fingerprints.map(
     () => "(key_version = ? AND fingerprint = ?)"
   );
