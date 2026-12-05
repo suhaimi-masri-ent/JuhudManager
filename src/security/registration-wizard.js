@@ -245,19 +245,46 @@ async function loadJourneyFacts(db, caseId) {
     db.prepare(`
       SELECT EXISTS (
         SELECT 1
-        FROM case_identity_claims l
+        FROM registration_cases c
+        JOIN registration_case_profiles p
+          ON p.case_id = c.case_id
+        JOIN case_identity_claims l
+          ON l.case_id = c.case_id
+         AND l.individual_id = c.individual_id
         JOIN identity_claims ic
           ON ic.claim_id = l.claim_id
          AND ic.individual_id = l.individual_id
-        WHERE l.case_id = ?
+        WHERE c.case_id = ?
           AND l.link_purpose = 'PRIMARY_IDENTITY'
           AND l.link_status = 'ACTIVE'
           AND ic.claim_status = 'VERIFIED'
-          AND EXISTS (
-            SELECT 1
-            FROM identity_verifications v
-            WHERE v.claim_id = ic.claim_id
-              AND v.verification_status = 'SUCCESS'
+          AND (
+            (
+              p.registration_method = 'METHOD_A'
+              AND ic.identity_type = 'LOGIN_EMAIL'
+              AND ic.issuer_scope = 'GLOBAL'
+              AND EXISTS (
+                SELECT 1
+                FROM identity_verifications v
+                WHERE v.claim_id = ic.claim_id
+                  AND v.verification_method = 'EMAIL_OTP'
+                  AND v.verification_status = 'SUCCESS'
+              )
+            )
+            OR
+            (
+              p.registration_method = 'METHOD_B'
+              AND ic.identity_type IN ('NATIONAL_ID', 'PASSPORT')
+              AND ic.issuer_scope = p.issuing_country_code
+              AND EXISTS (
+                SELECT 1
+                FROM identity_verifications v
+                WHERE v.claim_id = ic.claim_id
+                  AND v.verification_method =
+                    'METHOD_B_ADMIN_DOCUMENT_REVIEW'
+                  AND v.verification_status = 'SUCCESS'
+              )
+            )
           )
       ) AS verified
     `).bind(caseId).first(),
