@@ -631,6 +631,12 @@ test(
         "MAXIMUM_ATTEMPTS_REACHED"
       );
 
+      // Reset test-only rate-limit counters so the next request
+      // reaches the challenge invalidation check while OTP is valid.
+      sqlite.prepare(`
+        DELETE FROM registration_email_otp_rate_limits
+      `).run();
+
       // OTP yang betul juga mesti ditolak selepas lima kegagalan.
       await assert.rejects(
         () => confirmRegistrationEmailOtp({
@@ -642,9 +648,7 @@ test(
           rateLimitHmacSecret: IDENTITY_SECRET,
           journeyAccessHmacSecret: IDENTITY_SECRET,
           requestId: "correct-otp-after-lockout",
-          now: new Date(
-            verificationNow.getTime() + 16 * 60 * 1000
-          )
+          now: verificationNow
         }),
         error =>
           error.code === "REGISTRATION_OTP_NOT_VALID"
