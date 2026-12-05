@@ -1,4 +1,3 @@
-
 import { AppError } from "../core/errors.js";
 import {
   createLoginEmailFingerprints,
@@ -192,7 +191,7 @@ export async function requestRegistrationEmailOtp({
     );
   }
 
-  await db.prepare(`
+  const sentResult = await db.prepare(`
     UPDATE registration_email_otp_challenges
     SET delivery_status = 'SENT'
     WHERE challenge_id = ?
@@ -200,6 +199,14 @@ export async function requestRegistrationEmailOtp({
       AND consumed_at IS NULL
       AND invalidated_at IS NULL
   `).bind(challengeId).run();
+
+  if (Number(sentResult?.meta?.changes ?? 0) !== 1) {
+    throw new AppError(
+      "REGISTRATION_OTP_DELIVERY_STATE_CONFLICT",
+      "Status penghantaran kod pengesahan tidak dapat disahkan. Sila semak e-mel sebelum meminta kod baharu.",
+      409
+    );
+  }
 
   return {
     success: true,
