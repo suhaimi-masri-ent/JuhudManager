@@ -1,3 +1,4 @@
+
 import { AppError } from "../core/errors.js";
 import { jsonResponse, readJsonObject } from "../core/http.js";
 
@@ -25,10 +26,18 @@ export function registerRegistrationEmailOtpRoutes(router) {
 
       if (
         Object.keys(body).some(
-          key => !["caseId", "email"].includes(key)
+          key => ![
+            "caseId",
+            "email",
+            "applicantAccessToken"
+          ].includes(key)
         ) ||
         typeof body.caseId !== "string" ||
-        typeof body.email !== "string"
+        typeof body.email !== "string" ||
+        (
+          body.applicantAccessToken !== undefined &&
+          typeof body.applicantAccessToken !== "string"
+        )
       ) {
         throw new AppError(
           "INVALID_REGISTRATION_OTP_REQUEST",
@@ -51,6 +60,9 @@ export function registerRegistrationEmailOtpRoutes(router) {
         db: env.DB,
         caseId: body.caseId,
         email: body.email,
+        applicantAccessToken: body.applicantAccessToken,
+        applicantAccessTokenHmacSecret:
+          env.APPLICANT_ACCESS_TOKEN_HMAC_SECRET,
         clientIp,
         keyRing: {
           V1: env.IDENTITY_FINGERPRINT_KEY_V1
@@ -131,10 +143,18 @@ export function registerRegistrationEmailOtpRoutes(router) {
 
       if (
         Object.keys(body).some(
-          key => !["caseId", "otp"].includes(key)
+          key => ![
+            "caseId",
+            "otp",
+            "applicantAccessToken"
+          ].includes(key)
         ) ||
         typeof body.caseId !== "string" ||
-        typeof body.otp !== "string"
+        typeof body.otp !== "string" ||
+        (
+          body.applicantAccessToken !== undefined &&
+          typeof body.applicantAccessToken !== "string"
+        )
       ) {
         throw new AppError(
           "INVALID_REGISTRATION_OTP_CONFIRMATION",
@@ -157,6 +177,9 @@ export function registerRegistrationEmailOtpRoutes(router) {
         db: env.DB,
         caseId: body.caseId,
         otp: body.otp,
+        applicantAccessToken: body.applicantAccessToken,
+        applicantAccessTokenHmacSecret:
+          env.APPLICANT_ACCESS_TOKEN_HMAC_SECRET,
         clientIp,
         otpHmacSecret: env.REGISTRATION_EMAIL_OTP_HMAC_SECRET,
         rateLimitHmacSecret:
