@@ -1,3 +1,4 @@
+
 import { AppError } from "../core/errors.js";
 import {
   createLoginEmailFingerprints,
@@ -20,6 +21,10 @@ import {
 
 import { getOrCreateEmailClaim } from "./registration-email-otp-claims.js";
 
+import {
+  requireMethodBApplicantAccess
+} from "./method-b-applicant-access.js";
+
 export async function requestRegistrationEmailOtp({
   db,
   caseId,
@@ -28,6 +33,8 @@ export async function requestRegistrationEmailOtp({
   keyRing,
   otpHmacSecret,
   rateLimitHmacSecret,
+  applicantAccessToken = null,
+  applicantAccessTokenHmacSecret = null,
   sendEmail,
   requestId = null,
   now = new Date()
@@ -50,6 +57,21 @@ export async function requestRegistrationEmailOtp({
     );
   }
 
+  const registration = await loadEligibleCase(
+    db,
+    idCase,
+    now
+  );
+
+  if (registration.registration_method === "METHOD_B") {
+    await requireMethodBApplicantAccess({
+      db,
+      caseId: idCase,
+      token: applicantAccessToken,
+      secret: applicantAccessTokenHmacSecret
+    });
+  }
+
   const ip = validateIp(clientIp);
   const normalizedEmail = normalizeLoginEmail(email);
 
@@ -69,12 +91,6 @@ export async function requestRegistrationEmailOtp({
     );
   }
 
-  const registration = await loadEligibleCase(
-    db,
-    idCase,
-    now
-  );
-
   const fingerprints = await createLoginEmailFingerprints(
     normalizedEmail,
     keyRing,
@@ -91,7 +107,7 @@ export async function requestRegistrationEmailOtp({
       registration.registration_method === "METHOD_B"
         ? "CONTACT"
         : "PRIMARY_IDENTITY"
-  });  
+  });
 
   const previous = await db.prepare(`
     SELECT challenge_id, issued_at, resend_after
