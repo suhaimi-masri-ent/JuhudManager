@@ -152,7 +152,7 @@ export async function confirmRegistrationEmailOtp({
     );
   }
 
-  await loadEligibleCase(db, idCase);
+  await loadEligibleCase(db, idCase, now);
 
   const verifiedAt = timestamp(now);
   const attemptId = id();
