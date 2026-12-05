@@ -189,6 +189,44 @@ test("Method B creates an admin-verification-pending registration", async () => 
 
     assert.equal(result.success, true);
     assert.equal(result.registrationMethod, "METHOD_B");
+        assert.match(
+      result.applicantAccessToken,
+      /^aat_[a-f0-9]{64}$/i
+    );
+
+    const replay = await create(f.db, {
+      method: "METHOD_B",
+      country: "my"
+    });
+
+    assert.equal(
+      replay.applicantAccessToken,
+      result.applicantAccessToken
+    );
+
+    const storedToken = f.sqlite.prepare(`
+      SELECT token_digest
+      FROM method_b_applicant_access_tokens
+      WHERE case_id = ?
+    `).get(result.caseId);
+
+    assert.ok(storedToken);
+    assert.notEqual(
+      storedToken.token_digest,
+      result.applicantAccessToken
+    );
+
+    const idempotency = f.sqlite.prepare(`
+      SELECT response_body_json
+      FROM idempotency_records
+    `).get();
+
+    assert.equal(
+      idempotency.response_body_json.includes(
+        result.applicantAccessToken
+      ),
+      false
+    );
     assert.equal(result.registrationStatus, "SUBMITTED");
     assert.equal(result.workflowStage, "AWAITING_ADMIN_VERIFICATION");
     assert.equal(result.issuingCountryCode, "MY");
