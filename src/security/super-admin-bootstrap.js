@@ -997,7 +997,7 @@ export async function completeSuperAdminBootstrap({
         created_at
       )
       SELECT
-        ?, ?, 'VERIFIED', 'RESERVED', 'VERIFIED',
+        ?, ?, 'VERIFIED', NULL, 'VERIFIED',
         'SERVICE', ?, 'OWNER_EMAIL_OTP_VERIFIED',
         '{}', ?, ?
       WHERE EXISTS (${gate})
