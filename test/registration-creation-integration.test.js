@@ -17,7 +17,8 @@ const migrations = [
   "0003_registration_cases.sql",
   "0008_audit_and_idempotency.sql",
   "0015_registration_lifecycle_foundation.sql",
-  "0022_registration_creation_rate_limits.sql"
+  "0022_registration_creation_rate_limits.sql",
+  "0026_method_b_applicant_access_tokens.sql"
 ].map(name =>
   readFileSync(
     new URL(`../migrations/${name}`, import.meta.url),
