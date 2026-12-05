@@ -1,3 +1,4 @@
+
 import { AppError } from "../core/errors.js";
 
 import {
@@ -15,6 +16,10 @@ import {
   validateSecret
 } from "./registration-email-otp-shared.js";
 
+import {
+  requireMethodBApplicantAccess
+} from "./method-b-applicant-access.js";
+
 export async function confirmRegistrationEmailOtp({
   db,
   caseId,
@@ -22,6 +27,8 @@ export async function confirmRegistrationEmailOtp({
   clientIp,
   otpHmacSecret,
   rateLimitHmacSecret,
+  applicantAccessToken = null,
+  applicantAccessTokenHmacSecret = null,
   requestId = null,
   now = new Date(),
   journeyAccessHmacSecret = null
@@ -29,6 +36,7 @@ export async function confirmRegistrationEmailOtp({
   validateDb(db);
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
   validateSecret(rateLimitHmacSecret, "Registration OTP rate-limit secret");
+
   const idCase = typeof caseId === "string" ? caseId.trim() : "";
 
   if (!idCase) {
@@ -45,6 +53,18 @@ export async function confirmRegistrationEmailOtp({
       "Kod pengesahan tidak sah.",
       400
     );
+  }
+
+  const registration = await loadEligibleCase(db, idCase, now);
+  const isMethodB = registration.registration_method === "METHOD_B";
+
+  if (isMethodB) {
+    await requireMethodBApplicantAccess({
+      db,
+      caseId: idCase,
+      token: applicantAccessToken,
+      secret: applicantAccessTokenHmacSecret
+    });
   }
 
   const ip = validateIp(clientIp);
@@ -145,9 +165,6 @@ export async function confirmRegistrationEmailOtp({
       400
     );
   }
-
-  const registration = await loadEligibleCase(db, idCase, now);
-  const isMethodB = registration.registration_method === "METHOD_B";
 
   if (!isMethodB) {
     validateSecret(
@@ -524,7 +541,7 @@ export async function confirmRegistrationEmailOtp({
         idCase
       )
     );
-  }    
+  }
 
   await db.batch(statements);
 
