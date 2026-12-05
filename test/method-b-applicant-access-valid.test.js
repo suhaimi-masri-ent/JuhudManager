@@ -30,7 +30,10 @@ test(
     const db = {
       prepare(sql) {
         return {
-          bind() {
+          values: [],
+
+          bind(...values) {
+            this.values = values;
             return this;
           },
 
@@ -39,6 +42,12 @@ test(
               sql,
               /FROM method_b_applicant_access_tokens/
             );
+            assert.match(sql, /t\.revoked_at IS NULL/);
+            assert.match(
+              sql,
+              /p\.registration_method = 'METHOD_B'/
+            );
+            assert.equal(this.values[0], CASE_ID);
 
             return {
               case_id: CASE_ID,
@@ -48,7 +57,6 @@ test(
         };
       }
     };
-
     const result = await requireMethodBApplicantAccess({
       db,
       caseId: CASE_ID,
