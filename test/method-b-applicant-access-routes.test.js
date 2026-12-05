@@ -104,7 +104,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_REQUIRED"
     );
   }
@@ -124,7 +124,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_INVALID"
     );
   }
@@ -143,7 +143,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_REQUIRED"
     );
   }
@@ -163,7 +163,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_INVALID"
     );
   }
@@ -182,7 +182,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_REQUIRED"
     );
   }
@@ -202,7 +202,7 @@ test(
 
     await expectError(
       response,
-      401,
+      403,
       "APPLICANT_ACCESS_TOKEN_INVALID"
     );
   }
