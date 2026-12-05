@@ -5,6 +5,9 @@ import {
   normalizeLoginEmail
 } from "./identity-fingerprint.js";
 import { hashPassword } from "./password-hasher.js";
+import {
+  revokeMethodBApplicantAccess
+} from "./method-b-applicant-access.js";
 
 const TOKEN_TTL_MINUTES = 30;
 const RESEND_DELAY_SECONDS = 60;
@@ -1111,6 +1114,13 @@ const tokenMatch =
       409
     );
   }
+
+  await revokeMethodBApplicantAccess({
+    db,
+    caseId: activation.case_id,
+    now,
+    reason: "ACCOUNT_ACTIVATED"
+  });
 
   return {
     success: true,
