@@ -817,3 +817,131 @@ test(
   }
 );
 
+test(
+  "Expired email reservation cannot be verified even when OTP remains valid",
+  async () => {
+    const fixture = await createFixture();
+
+    try {
+      const {
+        sqlite,
+        db,
+        caseA,
+        claimId,
+        baseTime
+      } = fixture;
+
+      const otp = "482731";
+      const challengeId = "expired-reservation-otp-challenge";
+
+      // Claim tamat pada minit ke-10.
+      // OTP dikeluarkan pada minit ke-9.
+      const issuedAt = new Date(
+        baseTime + 9 * 60 * 1000
+      );
+
+      const expiresAt = new Date(
+        baseTime + 14 * 60 * 1000
+      );
+
+      // Pengesahan dibuat selepas claim tamat,
+      // tetapi OTP masih belum tamat.
+      const verificationNow = new Date(
+        baseTime + 11 * 60 * 1000
+      );
+
+      const otpDigest = await createOtpDigest(
+        otp,
+        IDENTITY_SECRET
+      );
+
+      sqlite.prepare(`
+        INSERT INTO registration_email_otp_challenges (
+          challenge_id,
+          case_id,
+          claim_id,
+          otp_digest,
+          issued_at,
+          expires_at,
+          resend_after,
+          attempt_count,
+          delivery_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'SENT')
+      `).run(
+        challengeId,
+        caseA,
+        claimId,
+        otpDigest,
+        issuedAt.toISOString(),
+        expiresAt.toISOString(),
+        new Date(
+          issuedAt.getTime() + 60 * 1000
+        ).toISOString()
+      );
+
+      await assert.rejects(
+        () => confirmRegistrationEmailOtp({
+          db,
+          caseId: caseA,
+          otp,
+          clientIp: "203.0.113.30",
+          otpHmacSecret: IDENTITY_SECRET,
+          rateLimitHmacSecret: IDENTITY_SECRET,
+          journeyAccessHmacSecret: IDENTITY_SECRET,
+          requestId: "expired-reservation-confirmation",
+          now: verificationNow
+        }),
+        error =>
+          error.code === "REGISTRATION_OTP_VERIFICATION_CONFLICT"
+      );
+
+      const challenge = sqlite.prepare(`
+        SELECT consumed_at, consumed_request_id
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+      `).get(challengeId);
+
+      assert.equal(challenge.consumed_at, null);
+      assert.equal(challenge.consumed_request_id, null);
+
+      const claim = sqlite.prepare(`
+        SELECT claim_status
+        FROM identity_claims
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(claim.claim_status, "RESERVED");
+
+      const verifications = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_verifications
+        WHERE claim_id = ?
+      `).get(claimId);
+
+      assert.equal(verifications.total, 0);
+
+      const tokens = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM registration_journey_access_tokens
+        WHERE case_id = ?
+      `).get(caseA);
+
+      assert.equal(tokens.total, 0);
+
+      const registration = sqlite.prepare(`
+        SELECT registration_status
+        FROM registration_cases
+        WHERE case_id = ?
+      `).get(caseA);
+
+      assert.equal(
+        registration.registration_status,
+        "EMAIL_VERIFICATION_PENDING"
+      );
+    } finally {
+      fixture.sqlite.close();
+    }
+  }
+);
+
