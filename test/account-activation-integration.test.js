@@ -448,6 +448,53 @@ test("Eligible applicant can activate an account and set their own password", as
   }
 });
 
+test("Method B applicant can activate using verified CONTACT email", async () => {
+  const fixture = await createFixture({
+    registrationMethod: "METHOD_B",
+    linkPurpose: "CONTACT"
+  });
+
+  try {
+    const token = await issueActivationLink(fixture);
+    const result = await confirm(fixture, token);
+
+    assert.equal(result.success, true);
+    assert.equal(result.accountStatus, "ACTIVE");
+    assert.equal(result.registrationStatus, "COMPLETED");
+
+    const receipt = fixture.sqlite.prepare(`
+      SELECT case_id, claim_id
+      FROM account_activation_receipts
+      WHERE case_id = ?
+    `).get(fixture.caseId);
+
+    assert.ok(receipt);
+    assert.equal(receipt.case_id, fixture.caseId);
+    assert.equal(receipt.claim_id, fixture.claimId);
+
+    const contactLink = fixture.sqlite.prepare(`
+      SELECT link_purpose, link_status
+      FROM case_identity_claims
+      WHERE case_id = ?
+        AND claim_id = ?
+    `).get(fixture.caseId, fixture.claimId);
+
+    assert.equal(contactLink.link_purpose, "CONTACT");
+    assert.equal(contactLink.link_status, "ACTIVE");
+
+    const profile = fixture.sqlite.prepare(`
+      SELECT registration_method, workflow_stage
+      FROM registration_case_profiles
+      WHERE case_id = ?
+    `).get(fixture.caseId);
+
+    assert.equal(profile.registration_method, "METHOD_B");
+    assert.equal(profile.workflow_stage, "COMPLETED");
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 test("Five incorrect token secrets revoke the activation token", async () => {
   const fixture = await createFixture();
 
