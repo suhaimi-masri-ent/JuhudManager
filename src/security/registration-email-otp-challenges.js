@@ -70,22 +70,10 @@ export async function requestRegistrationEmailOtp({
   }
 
   const registration = await loadEligibleCase(
-      db,
-      idCase,
-      now
-    );
-
-const claimId = await getOrCreateEmailClaim({
-  db,
-  registration,
-  fingerprints,
-  now,
-  requestId,
-  linkPurpose:
-    registration.registration_method === "METHOD_B"
-      ? "CONTACT"
-      : "PRIMARY_IDENTITY"
-});  
+    db,
+    idCase,
+    now
+  );
 
   const fingerprints = await createLoginEmailFingerprints(
     normalizedEmail,
@@ -98,8 +86,12 @@ const claimId = await getOrCreateEmailClaim({
     registration,
     fingerprints,
     now,
-    requestId
-  });
+    requestId,
+    linkPurpose:
+      registration.registration_method === "METHOD_B"
+        ? "CONTACT"
+        : "PRIMARY_IDENTITY"
+  });  
 
   const previous = await db.prepare(`
     SELECT challenge_id, issued_at, resend_after
