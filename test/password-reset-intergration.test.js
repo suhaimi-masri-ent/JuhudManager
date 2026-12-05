@@ -8,6 +8,17 @@ import worker from "../src/index.js";
 import {
   createLoginEmailFingerprints
 } from "../src/security/identity-fingerprint.js";
+import {
+  requestPasswordReset
+} from "../src/security/password-reset-service.js";
+
+import {
+  confirmPasswordReset
+} from "../src/security/password-reset-confirm-service.js";
+
+import {
+  verifyPassword
+} from "../src/security/password-hasher.js";
 
 const NOW = new Date().toISOString();
 
@@ -252,4 +263,250 @@ async function addAccount(
     );
   }
 }
+
+function addActiveSession(fixture, userId) {
+  const createdAt = new Date(NOW);
+  const idleExpiresAt = new Date(
+    createdAt.getTime() + 30 * 60 * 1000
+  );
+  const absoluteExpiresAt = new Date(
+    createdAt.getTime() + 12 * 60 * 60 * 1000
+  );
+
+  fixture.sqlite.prepare(`
+    INSERT INTO user_sessions (
+      session_id,
+      user_id,
+      token_hash,
+      credential_version,
+      created_at,
+      last_seen_at,
+      idle_expires_at,
+      absolute_expires_at,
+      created_by
+    )
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'integration-test')
+  `).run(
+    `session-${userId}`,
+    userId,
+    (userId + "-session-token-hash").padEnd(64, "x"),
+    createdAt.toISOString(),
+    createdAt.toISOString(),
+    idleExpiresAt.toISOString(),
+    absoluteExpiresAt.toISOString()
+  );
+}
+
+async function runPasswordResetScenario({
+  fixture,
+  userId,
+  email,
+  expectedRole = null
+}) {
+  let deliveredEmail = null;
+
+  addActiveSession(fixture, userId);
+
+  const requestResult = await requestPasswordReset({
+    db: fixture.db,
+    email,
+    clientIp: "203.0.113.10",
+    keyRing: KEY_RING,
+    tokenHmacSecret: RESET_SECRET,
+    rateLimitHmacSecret: RATE_SECRET,
+    baseUrl: "https://core.test/reset-password",
+    requestId: `request-${userId}`,
+    now: new Date(),
+    sendEmail: async message => {
+      deliveredEmail = message;
+    }
+  });
+
+  assert.ok(requestResult.message);
+  assert.ok(deliveredEmail);
+  assert.equal(deliveredEmail.to, email);
+
+  const resetUrl = new URL(deliveredEmail.resetUrl);
+  const rawToken = resetUrl.searchParams.get("token");
+
+  assert.ok(rawToken);
+  assert.ok(rawToken.length >= 32);
+
+  const tokenRecord = fixture.sqlite.prepare(`
+    SELECT
+      user_id,
+      token_digest,
+      delivery_status,
+      consumed_at,
+      revoked_at
+    FROM password_reset_tokens
+    WHERE user_id = ?
+  `).get(userId);
+
+  assert.ok(tokenRecord);
+  assert.equal(tokenRecord.delivery_status, "SENT");
+  assert.notEqual(tokenRecord.token_digest, rawToken);
+  assert.equal(tokenRecord.consumed_at, null);
+  assert.equal(tokenRecord.revoked_at, null);
+
+  const newPassword = "NewStrongPassword-2026!";
+
+  const confirmation = await confirmPasswordReset({
+    db: fixture.db,
+    token: rawToken,
+    newPassword,
+    tokenHmacSecret: RESET_SECRET,
+    requestId: `confirm-${userId}`
+  });
+
+  assert.equal(confirmation.success, true);
+
+  const credential = fixture.sqlite.prepare(`
+    SELECT
+      password_hash,
+      hash_algorithm,
+      credential_version
+    FROM user_credentials
+    WHERE user_id = ?
+  `).get(userId);
+
+  assert.equal(credential.hash_algorithm, "ARGON2ID");
+  assert.equal(credential.credential_version, 2);
+
+  assert.equal(
+    await verifyPassword(newPassword, credential.password_hash),
+    true
+  );
+
+  const session = fixture.sqlite.prepare(`
+    SELECT revoked_at, revocation_reason
+    FROM user_sessions
+    WHERE user_id = ?
+  `).get(userId);
+
+  assert.ok(session.revoked_at);
+  assert.equal(session.revocation_reason, "PASSWORD_RESET");
+
+  const consumedToken = fixture.sqlite.prepare(`
+    SELECT consumed_at
+    FROM password_reset_tokens
+    WHERE user_id = ?
+  `).get(userId);
+
+  assert.ok(consumedToken.consumed_at);
+
+  const completedEvent = fixture.sqlite.prepare(`
+    SELECT COUNT(*) AS total
+    FROM password_recovery_events
+    WHERE user_id = ?
+      AND event_type = 'PASSWORD_RESET_COMPLETED'
+  `).get(userId);
+
+  assert.equal(completedEvent.total, 1);
+
+  const passwordEvent = fixture.sqlite.prepare(`
+    SELECT COUNT(*) AS total
+    FROM user_auth_events
+    WHERE user_id = ?
+      AND event_type = 'PASSWORD_CHANGED'
+  `).get(userId);
+
+  assert.equal(passwordEvent.total, 1);
+
+  if (expectedRole === "SUPER_ADMIN") {
+    const role = fixture.sqlite.prepare(`
+      SELECT role_code, scope_type, assignment_status
+      FROM admin_role_assignments
+      WHERE user_id = ?
+        AND role_code = 'SUPER_ADMIN'
+    `).get(userId);
+
+    assert.ok(role);
+    assert.equal(role.scope_type, "GLOBAL");
+    assert.equal(role.assignment_status, "ACTIVE");
+
+    const bootstrap = fixture.sqlite.prepare(`
+      SELECT bootstrap_status, bootstrap_user_id
+      FROM super_admin_bootstrap_state
+      WHERE singleton_id = 1
+    `).get();
+
+    assert.equal(bootstrap.bootstrap_status, "COMPLETED");
+    assert.equal(bootstrap.bootstrap_user_id, userId);
+  }
+}
+
+test("Normal user can reset password and old sessions are revoked", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "normal-reset-user",
+      individualId: "normal-reset-individual",
+      email: "normal-reset@example.com"
+    });
+
+    await runPasswordResetScenario({
+      fixture,
+      userId: "normal-reset-user",
+      email: "normal-reset@example.com"
+    });
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Activated Super Admin can reset password without losing role", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "super-reset-user",
+      individualId: "super-reset-individual",
+      email: "al.masri.ent@gmail.com"
+    });
+
+    fixture.sqlite.prepare(`
+      INSERT INTO admin_role_assignments (
+        assignment_id,
+        user_id,
+        role_code,
+        scope_type,
+        country_code,
+        assignment_status,
+        granted_by,
+        granted_at
+      )
+      VALUES (
+        'super-reset-role',
+        'super-reset-user',
+        'SUPER_ADMIN',
+        'GLOBAL',
+        NULL,
+        'ACTIVE',
+        'bootstrap',
+        ?
+      )
+    `).run(NOW);
+
+    fixture.sqlite.prepare(`
+      UPDATE super_admin_bootstrap_state
+      SET bootstrap_status = 'COMPLETED',
+          bootstrap_user_id = 'super-reset-user',
+          attempt_id = 'integration-bootstrap',
+          completed_at = ?
+      WHERE singleton_id = 1
+    `).run(NOW);
+
+    await runPasswordResetScenario({
+      fixture,
+      userId: "super-reset-user",
+      email: "al.masri.ent@gmail.com",
+      expectedRole: "SUPER_ADMIN"
+    });
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 
