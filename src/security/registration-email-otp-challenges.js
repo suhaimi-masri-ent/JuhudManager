@@ -75,6 +75,18 @@ export async function requestRegistrationEmailOtp({
       now
     );
 
+const claimId = await getOrCreateEmailClaim({
+  db,
+  registration,
+  fingerprints,
+  now,
+  requestId,
+  linkPurpose:
+    registration.registration_method === "METHOD_B"
+      ? "CONTACT"
+      : "PRIMARY_IDENTITY"
+});  
+
   const fingerprints = await createLoginEmailFingerprints(
     normalizedEmail,
     keyRing,
