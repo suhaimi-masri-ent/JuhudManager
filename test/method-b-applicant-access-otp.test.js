@@ -219,7 +219,9 @@ test(
         caseId,
         email: "applicant@example.test",
         clientIp: "203.0.113.10",
-        keyRing: {},
+        keyRing: {
+          V1: AAT_SECRET
+        },
         otpHmacSecret: AAT_SECRET,
         rateLimitHmacSecret: AAT_SECRET,
         applicantAccessToken: token,
