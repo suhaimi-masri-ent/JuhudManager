@@ -9,7 +9,7 @@ import {
   createLoginEmailFingerprints
 } from "../src/security/identity-fingerprint.js";
 
-const NOW = "2099-01-01T12:00:00.000Z";
+const NOW = new Date().toISOString();
 
 const IDENTITY_SECRET =
   "password-reset-identity-secret-at-least-32-bytes";
@@ -34,7 +34,8 @@ const migrations = [
   "0010_password_reset_recovery.sql",
   "0011_password_reset_api_recovery.sql",
   "0012_password_reset_rate_limits.sql",
-  "0013_password_reset_confirmation_rate_limits.sql"
+  "0013_password_reset_confirmation_rate_limits.sql",
+  "0016_admin_role_assignments.sql"  
 ].map(name =>
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8")
 );
