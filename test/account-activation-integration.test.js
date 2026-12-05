@@ -37,7 +37,8 @@ const migrations = [
   "0015_registration_lifecycle_foundation.sql",
   "0019_registration_email_otp.sql",
   "0020_account_activation.sql",
-  "0025_method_b_contact_email_activation.sql"  
+  "0025_method_b_contact_email_activation.sql",
+  "0026_method_b_applicant_access_tokens.sql"
 ].map(name =>
   readFileSync(
     new URL(`../migrations/${name}`, import.meta.url),
