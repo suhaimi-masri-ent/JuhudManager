@@ -11,6 +11,8 @@ import {
 const NOW = new Date("2099-01-01T12:00:00.000Z");
 const SECRET =
   "registration-creation-rate-limit-secret-for-tests";
+const APPLICANT_ACCESS_SECRET =
+  "method-b-applicant-access-secret-for-tests";
 
 const migrations = [
   "0002_core_entities.sql",
@@ -113,6 +115,7 @@ function create(db, {
     clientIp: ip,
     idempotencyKey: key,
     rateLimitHmacSecret: SECRET,
+    applicantAccessTokenHmacSecret: APPLICANT_ACCESS_SECRET,
     requestId: "test-request",
     now
   });
