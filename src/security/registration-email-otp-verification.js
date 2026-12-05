@@ -1,4 +1,3 @@
-
 import { AppError } from "../core/errors.js";
 
 import {
@@ -30,11 +29,6 @@ export async function confirmRegistrationEmailOtp({
   validateDb(db);
   validateSecret(otpHmacSecret, "Registration OTP HMAC secret");
   validateSecret(rateLimitHmacSecret, "Registration OTP rate-limit secret");
-  validateSecret(
-    journeyAccessHmacSecret,
-    "Registration journey access HMAC secret"
-  );
-
   const idCase = typeof caseId === "string" ? caseId.trim() : "";
 
   if (!idCase) {
@@ -152,7 +146,15 @@ export async function confirmRegistrationEmailOtp({
     );
   }
 
-  await loadEligibleCase(db, idCase, now);
+  const registration = await loadEligibleCase(db, idCase, now);
+  const isMethodB = registration.registration_method === "METHOD_B";
+
+  if (!isMethodB) {
+    validateSecret(
+      journeyAccessHmacSecret,
+      "Registration journey access HMAC secret"
+    );
+  }
 
   const verifiedAt = timestamp(now);
   const attemptId = id();
@@ -162,28 +164,35 @@ export async function confirmRegistrationEmailOtp({
   const caseEventId = id();
   const auditEventId = id();
 
+  const registrationMethod = isMethodB ? "METHOD_B" : "METHOD_A";
   const eventData = JSON.stringify({
-    registrationMethod: "METHOD_A",
+    registrationMethod,
     verificationMethod: "EMAIL_OTP",
-    verificationId
+    verificationId,
+    linkPurpose: isMethodB ? "CONTACT" : "PRIMARY_IDENTITY"
   });
 
-  const journeyAccess = {
-    accessTokenId: id(),
-    token: randomJourneyAccessToken()
-  };
+  let journeyAccess = null;
 
-  journeyAccess.digest = await createJourneyAccessDigest(
-    journeyAccess.token,
-    journeyAccessHmacSecret
-  );
+  if (!isMethodB) {
+    journeyAccess = {
+      accessTokenId: id(),
+      token: randomJourneyAccessToken()
+    };
 
-  journeyAccess.expiresAt = new Date(
-    new Date(verifiedAt).getTime() +
-      30 * 24 * 60 * 60 * 1000
-  ).toISOString();
+    journeyAccess.digest = await createJourneyAccessDigest(
+      journeyAccess.token,
+      journeyAccessHmacSecret
+    );
 
-  const statements = [    db.prepare(`
+    journeyAccess.expiresAt = new Date(
+      new Date(verifiedAt).getTime() +
+        30 * 24 * 60 * 60 * 1000
+    ).toISOString();
+  }
+
+  const statements = [
+    db.prepare(`
       UPDATE registration_email_otp_challenges
       SET consumed_at = ?,
           consumed_request_id = ?
@@ -339,9 +348,9 @@ export async function confirmRegistrationEmailOtp({
       SELECT
         ?,
         ?,
-        'METHOD_A_EMAIL_VERIFIED',
-        'EMAIL_VERIFICATION_PENDING',
-        'SUBMITTED',
+        '${isMethodB ? "METHOD_B_CONTACT_EMAIL_VERIFIED" : "METHOD_A_EMAIL_VERIFIED"}',
+        '${isMethodB ? "APPROVED" : "EMAIL_VERIFICATION_PENDING"}',
+        '${isMethodB ? "APPROVED" : "SUBMITTED"}',
         'APPLICANT',
         'registration-email-verification',
         ?,
@@ -357,7 +366,14 @@ export async function confirmRegistrationEmailOtp({
         SELECT 1
         FROM registration_cases
         WHERE case_id = ?
-          AND registration_status = 'EMAIL_VERIFICATION_PENDING'
+          AND registration_status = '${isMethodB ? "APPROVED" : "EMAIL_VERIFICATION_PENDING"}'
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM registration_case_profiles
+        WHERE case_id = ?
+          AND registration_method = '${registrationMethod}'
+          AND workflow_stage = '${isMethodB ? "APPROVED" : "AWAITING_EMAIL_VERIFICATION"}'
       )
     `).bind(
       caseEventId,
@@ -366,6 +382,7 @@ export async function confirmRegistrationEmailOtp({
       requestId,
       verifiedAt,
       verificationId,
+      idCase,
       idCase
     ),
 
@@ -386,7 +403,7 @@ export async function confirmRegistrationEmailOtp({
       SELECT
         ?,
         'IDENTITY',
-        'METHOD_A_EMAIL_VERIFIED',
+        '${isMethodB ? "METHOD_B_CONTACT_EMAIL_VERIFIED" : "METHOD_A_EMAIL_VERIFIED"}',
         'SUCCESS',
         'APPLICANT',
         'registration-email-verification',
@@ -408,101 +425,107 @@ export async function confirmRegistrationEmailOtp({
       eventData,
       verifiedAt,
       verificationId
-    ),
-
-    db.prepare(`
-      UPDATE registration_cases
-      SET registration_status = 'SUBMITTED',
-          updated_at = ?,
-          updated_by = 'registration-email-verification'
-      WHERE case_id = ?
-        AND registration_status = 'EMAIL_VERIFICATION_PENDING'
-        AND EXISTS (
-          SELECT 1
-          FROM identity_verifications
-          WHERE verification_id = ?
-            AND verification_status = 'SUCCESS'
-        )
-    `).bind(
-      verifiedAt,
-      idCase,
-      verificationId
-    ),
-
-    db.prepare(`
-      UPDATE registration_case_profiles
-      SET workflow_stage = 'PENDING_REVIEW',
-          updated_at = ?
-      WHERE case_id = ?
-        AND registration_method = 'METHOD_A'
-        AND workflow_stage = 'AWAITING_EMAIL_VERIFICATION'
-        AND EXISTS (
-          SELECT 1
-          FROM registration_cases
-          WHERE case_id = ?
-            AND registration_status = 'SUBMITTED'
-        )
-        AND EXISTS (
-          SELECT 1
-          FROM identity_verifications
-          WHERE verification_id = ?
-            AND verification_status = 'SUCCESS'
-        )
-    `).bind(
-      verifiedAt,
-      idCase,
-      idCase,
-      verificationId
     )
   ];
 
-  statements.push(
-    db.prepare(`
-      INSERT INTO registration_journey_access_tokens (
-        access_token_id,
-        case_id,
-        token_digest,
-        issued_at,
-        expires_at
+  if (!isMethodB) {
+    statements.push(
+      db.prepare(`
+        UPDATE registration_cases
+        SET registration_status = 'SUBMITTED',
+            updated_at = ?,
+            updated_by = 'registration-email-verification'
+        WHERE case_id = ?
+          AND registration_status = 'EMAIL_VERIFICATION_PENDING'
+          AND EXISTS (
+            SELECT 1
+            FROM identity_verifications
+            WHERE verification_id = ?
+              AND verification_status = 'SUCCESS'
+          )
+      `).bind(
+        verifiedAt,
+        idCase,
+        verificationId
+      ),
+
+      db.prepare(`
+        UPDATE registration_case_profiles
+        SET workflow_stage = 'PENDING_REVIEW',
+            updated_at = ?
+        WHERE case_id = ?
+          AND registration_method = 'METHOD_A'
+          AND workflow_stage = 'AWAITING_EMAIL_VERIFICATION'
+          AND EXISTS (
+            SELECT 1
+            FROM registration_cases
+            WHERE case_id = ?
+              AND registration_status = 'SUBMITTED'
+          )
+          AND EXISTS (
+            SELECT 1
+            FROM identity_verifications
+            WHERE verification_id = ?
+              AND verification_status = 'SUCCESS'
+          )
+      `).bind(
+        verifiedAt,
+        idCase,
+        idCase,
+        verificationId
       )
-      SELECT ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1
-        FROM identity_verifications
-        WHERE verification_id = ?
-          AND claim_id = ?
-          AND verification_status = 'SUCCESS'
+    );
+  }
+
+  if (!isMethodB) {
+    statements.push(
+      db.prepare(`
+        INSERT INTO registration_journey_access_tokens (
+          access_token_id,
+          case_id,
+          token_digest,
+          issued_at,
+          expires_at
+        )
+        SELECT ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1
+          FROM identity_verifications
+          WHERE verification_id = ?
+            AND claim_id = ?
+            AND verification_status = 'SUCCESS'
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM registration_email_otp_challenges
+          WHERE challenge_id = ?
+            AND consumed_request_id = ?
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM registration_cases c
+          JOIN registration_case_profiles p
+            ON p.case_id = c.case_id
+          WHERE c.case_id = ?
+            AND c.registration_status = 'SUBMITTED'
+            AND p.registration_method = 'METHOD_A'
+            AND p.workflow_stage = 'PENDING_REVIEW'
+        )
+      `).bind(
+        journeyAccess.accessTokenId,
+        idCase,
+        journeyAccess.digest,
+        verifiedAt,
+        journeyAccess.expiresAt,
+        verificationId,
+        challenge.claim_id,
+        challenge.challenge_id,
+        attemptId,
+        idCase
       )
-      AND EXISTS (
-        SELECT 1
-        FROM registration_email_otp_challenges
-        WHERE challenge_id = ?
-          AND consumed_request_id = ?
-      )
-      AND EXISTS (
-        SELECT 1
-        FROM registration_cases c
-        JOIN registration_case_profiles p
-          ON p.case_id = c.case_id
-        WHERE c.case_id = ?
-          AND c.registration_status = 'SUBMITTED'
-          AND p.registration_method = 'METHOD_A'
-          AND p.workflow_stage = 'PENDING_REVIEW'
-      )
-    `).bind(
-      journeyAccess.accessTokenId,
-      idCase,
-      journeyAccess.digest,
-      verifiedAt,
-      journeyAccess.expiresAt,
-      verificationId,
-      challenge.claim_id,
-      challenge.challenge_id,
-      attemptId,
-      idCase
-    )
-  );
-  
+    );
+  }    
+
   await db.batch(statements);
 
   const finalState = await db.prepare(`
@@ -526,20 +549,24 @@ export async function confirmRegistrationEmailOtp({
     WHERE c.case_id = ?
     LIMIT 1
   `).bind(
-    journeyAccess.accessTokenId,
+    journeyAccess?.accessTokenId ?? null,
     idCase,
-    journeyAccess.digest,
+    journeyAccess?.digest ?? null,
     verifiedAt,
     challenge.claim_id,
     idCase
   ).first();
-  
+
+  const expectedStatus = isMethodB ? "APPROVED" : "SUBMITTED";
+  const expectedWorkflow = isMethodB ? "APPROVED" : "PENDING_REVIEW";
+  const expectedJourneyTokens = isMethodB ? 0 : 1;
+
   if (
     !finalState ||
-    finalState.registration_status !== "SUBMITTED" ||
-    finalState.workflow_stage !== "PENDING_REVIEW" ||
+    finalState.registration_status !== expectedStatus ||
+    finalState.workflow_stage !== expectedWorkflow ||
     finalState.claim_status !== "VERIFIED" ||
-    Number(finalState.journey_access_created) !== 1
+    Number(finalState.journey_access_created) !== expectedJourneyTokens
   ) {
     throw new AppError(
       "REGISTRATION_OTP_VERIFICATION_CONFLICT",
@@ -551,12 +578,16 @@ export async function confirmRegistrationEmailOtp({
   return {
     success: true,
     caseId: idCase,
-    registrationMethod: "METHOD_A",
-    registrationStatus: "SUBMITTED",
-    workflowStage: "PENDING_REVIEW",
+    registrationMethod,
+    registrationStatus: expectedStatus,
+    workflowStage: expectedWorkflow,
     identityStatus: "VERIFIED",
-    nextAction: "AWAIT_ADMIN_REVIEW",
-    journeyAccessToken: journeyAccess.token,
-    journeyAccessExpiresAt: journeyAccess.expiresAt
+    emailStatus: "VERIFIED",
+    emailLinkPurpose: isMethodB ? "CONTACT" : "PRIMARY_IDENTITY",
+    nextAction: isMethodB ? "ACCOUNT_ACTIVATION" : "AWAIT_ADMIN_REVIEW",
+    ...(journeyAccess ? {
+      journeyAccessToken: journeyAccess.token,
+      journeyAccessExpiresAt: journeyAccess.expiresAt
+    } : {})
   };
 }
