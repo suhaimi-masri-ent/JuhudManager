@@ -36,7 +36,8 @@ const migrations = [
   "0009_user_authentication.sql",
   "0015_registration_lifecycle_foundation.sql",
   "0019_registration_email_otp.sql",
-  "0020_account_activation.sql"
+  "0020_account_activation.sql",
+  "0025_method_b_contact_email_activation.sql"  
 ].map(name =>
   readFileSync(
     new URL(`../migrations/${name}`, import.meta.url),
@@ -117,7 +118,10 @@ class SQLiteD1 {
   }
 }
 
-async function createFixture() {
+async function createFixture({
+  registrationMethod = "METHOD_A",
+  linkPurpose = "PRIMARY_IDENTITY"
+} = {}) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON");
 
@@ -167,8 +171,12 @@ async function createFixture() {
       issuing_country_code,
       workflow_stage
     )
-    VALUES (?, 'METHOD_A', NULL, 'APPROVED')
-  `).run(caseId);
+    VALUES (?, ?, ?, 'APPROVED')
+  `).run(
+    caseId,
+    registrationMethod,
+    registrationMethod === "METHOD_B" ? "MY" : null
+  );
 
   sqlite.prepare(`
     INSERT INTO identity_claims (
@@ -265,12 +273,13 @@ async function createFixture() {
       created_at,
       updated_at
     )
-    VALUES (?, ?, ?, ?, 'PRIMARY_IDENTITY', 'ACTIVE', ?, 'test', 'test', ?, ?)
+    VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, 'test', 'test', ?, ?)
   `).run(
     identityLinkId,
     caseId,
     claimId,
     individualId,
+    linkPurpose,
     NOW.toISOString(),
     NOW.toISOString(),
     NOW.toISOString()
