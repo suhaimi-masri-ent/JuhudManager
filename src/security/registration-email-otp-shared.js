@@ -288,7 +288,11 @@ export async function applyConfirmationRateLimit({
   return challengeCount <= 5 && ipCount <= 20;
 }
 
-export async function loadEligibleCase(db, caseId) {
+export async function loadEligibleCase(
+    db,
+    caseId,
+    now = new Date()
+  ) {
   const registration = await db.prepare(`
     SELECT
       c.case_id,
@@ -326,7 +330,8 @@ export async function loadEligibleCase(db, caseId) {
 
   if (
     registration.expires_at &&
-    new Date(registration.expires_at).getTime() <= Date.now()
+    new Date(registration.expires_at).getTime() <=
+          new Date(now).getTime()
   ) {
     throw new AppError(
       "REGISTRATION_EXPIRED",
