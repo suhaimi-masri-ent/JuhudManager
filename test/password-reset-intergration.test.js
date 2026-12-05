@@ -26,6 +26,7 @@ const KEY_RING = {
 
 const migrations = [
   "0002_core_entities.sql",
+  "0003_registration_cases.sql",
   "0004_identity_registry.sql",
   "0007_account_linking.sql",
   "0008_audit_and_idempotency.sql",
@@ -35,10 +36,7 @@ const migrations = [
   "0012_password_reset_rate_limits.sql",
   "0013_password_reset_confirmation_rate_limits.sql"
 ].map(name =>
-  readFileSync(
-    new URL(`../migrations/${name}`, import.meta.url),
-    "utf8"
-  )
+  readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8")
 );
 
 class D1Statement {
@@ -88,9 +86,15 @@ class SQLiteD1 {
 
     try {
       const results = statements.map(statement => {
-        const result = this.sqlite
-          .prepare(statement.sql)
-          .run(...statement.values);
+        const prepared = this.sqlite.prepare(statement.sql);
+
+        if (/\bRETURNING\b/i.test(statement.sql)) {
+          return {
+            results: prepared.all(...statement.values)
+          };
+        }
+
+        const result = prepared.run(...statement.values);
 
         return {
           meta: {
