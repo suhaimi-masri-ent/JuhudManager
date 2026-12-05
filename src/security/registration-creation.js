@@ -1,5 +1,9 @@
 
 import { AppError } from "../core/errors.js";
+import {
+  deriveMethodBApplicantAccessToken,
+  digestMethodBApplicantAccessToken
+} from "./method-b-applicant-access.js";
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_REQUESTS = 5;
@@ -176,6 +180,28 @@ function replayOrReject(record, requestHash) {
   return JSON.parse(record.response_body_json);
 }
 
+async function attachApplicantAccessToken({
+  response,
+  registrationMethod,
+  idempotencyKey,
+  secret
+}) {
+  if (registrationMethod !== "METHOD_B") {
+    return response;
+  }
+
+  const token = await deriveMethodBApplicantAccessToken({
+    caseId: response.caseId,
+    idempotencyKey,
+    secret
+  });
+
+  return {
+    ...response,
+    applicantAccessToken: token
+  };
+}
+
 async function enforceRateLimitInTransaction({
   db,
   ipFingerprint,
@@ -234,11 +260,16 @@ export async function createRegistration({
   clientIp,
   idempotencyKey,
   rateLimitHmacSecret,
+  applicantAccessTokenHmacSecret = null,
   requestId = null,
   now = new Date()
 }) {
   validateDb(db);
   requireSecret(rateLimitHmacSecret);
+
+  if (registrationMethod === "METHOD_B") {
+    requireSecret(applicantAccessTokenHmacSecret);
+  }
 
   const countryCode = validateInput(
     registrationMethod,
@@ -275,7 +306,14 @@ export async function createRegistration({
   const existing = await findIdempotencyRecord(db, keyHash);
 
   if (existing) {
-    return replayOrReject(existing, requestHash);
+    const replayed = replayOrReject(existing, requestHash);
+
+    return attachApplicantAccessToken({
+      response: replayed,
+      registrationMethod,
+      idempotencyKey: rawKey,
+      secret: applicantAccessTokenHmacSecret
+    });
   }
 
   const individualId = id();
@@ -314,6 +352,23 @@ export async function createRegistration({
   };
 
   const responseJson = JSON.stringify(response);
+
+  let applicantAccessTokenDigest = null;
+
+  if (registrationMethod === "METHOD_B") {
+    const applicantAccessToken =
+      await deriveMethodBApplicantAccessToken({
+        caseId,
+        idempotencyKey: rawKey,
+        secret: applicantAccessTokenHmacSecret
+      });
+
+    applicantAccessTokenDigest =
+      await digestMethodBApplicantAccessToken({
+        token: applicantAccessToken,
+        secret: applicantAccessTokenHmacSecret
+      });
+  }
 
   const statements = [
     db.prepare(`
@@ -414,6 +469,21 @@ export async function createRegistration({
       createdAt
     ),
 
+    ...(registrationMethod === "METHOD_B" ? [
+      db.prepare(`
+        INSERT INTO method_b_applicant_access_tokens (
+          case_id,
+          token_digest,
+          issued_at
+        )
+        VALUES (?, ?, ?)
+      `).bind(
+        caseId,
+        applicantAccessTokenDigest,
+        createdAt
+      )
+    ] : []),
+
     db.prepare(`
       INSERT INTO case_events (
         event_id,
@@ -491,12 +561,28 @@ export async function createRegistration({
 
   try {
     await db.batch(statements);
-    return response;
+
+    return attachApplicantAccessToken({
+      response,
+      registrationMethod,
+      idempotencyKey: rawKey,
+      secret: applicantAccessTokenHmacSecret
+    });
   } catch {
     const racedRecord = await findIdempotencyRecord(db, keyHash);
 
     if (racedRecord) {
-      return replayOrReject(racedRecord, requestHash);
+      const replayed = replayOrReject(
+        racedRecord,
+        requestHash
+      );
+
+      return attachApplicantAccessToken({
+        response: replayed,
+        registrationMethod,
+        idempotencyKey: rawKey,
+        secret: applicantAccessTokenHmacSecret
+      });
     }
 
     if (await rateLimitHasBeenReached(db, ipFingerprint)) {
