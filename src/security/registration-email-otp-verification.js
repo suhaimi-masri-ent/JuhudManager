@@ -183,8 +183,7 @@ export async function confirmRegistrationEmailOtp({
       30 * 24 * 60 * 60 * 1000
   ).toISOString();
 
-  const statements = [
-    db.prepare(`
+  const statements = [    db.prepare(`
       UPDATE registration_email_otp_challenges
       SET consumed_at = ?,
           consumed_request_id = ?
@@ -195,12 +194,21 @@ export async function confirmRegistrationEmailOtp({
         AND delivery_status = 'SENT'
         AND attempt_count < ?
         AND expires_at > ?
+        AND EXISTS (
+          SELECT 1
+          FROM identity_claims
+          WHERE claim_id = ?
+            AND claim_status = 'RESERVED'
+            AND expires_at > ?
+        )
     `).bind(
       verifiedAt,
       attemptId,
       challenge.challenge_id,
       idCase,
       MAX_ATTEMPTS,
+      verifiedAt,
+      challenge.claim_id,
       verifiedAt
     ),
 
@@ -223,7 +231,7 @@ export async function confirmRegistrationEmailOtp({
       verifiedAt,
       verifiedAt,
       challenge.claim_id,
-      challenge.issued_at,
+      verifiedAt,
       challenge.challenge_id,
       attemptId
     ),
