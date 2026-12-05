@@ -289,10 +289,10 @@ export async function applyConfirmationRateLimit({
 }
 
 export async function loadEligibleCase(
-    db,
-    caseId,
-    now = new Date()
-  ) {
+  db,
+  caseId,
+  now = new Date()
+) {
   const registration = await db.prepare(`
     SELECT
       c.case_id,
@@ -316,22 +316,31 @@ export async function loadEligibleCase(
     );
   }
 
-  if (
-    registration.registration_method !== "METHOD_A" ||
-    registration.registration_status !== "EMAIL_VERIFICATION_PENDING" ||
-    registration.workflow_stage !== "AWAITING_EMAIL_VERIFICATION"
-  ) {
+  const methodAEligible =
+    registration.registration_method === "METHOD_A" &&
+    registration.registration_status === "EMAIL_VERIFICATION_PENDING" &&
+    registration.workflow_stage === "AWAITING_EMAIL_VERIFICATION";
+
+  const methodBEligible =
+    registration.registration_method === "METHOD_B" &&
+    registration.registration_status === "APPROVED" &&
+    registration.workflow_stage === "APPROVED";
+
+  if (!methodAEligible && !methodBEligible) {
     throw new AppError(
-      "REGISTRATION_NOT_AWAITING_EMAIL_VERIFICATION",
-      "Pendaftaran tidak berada dalam peringkat pengesahan e-mel.",
+      "REGISTRATION_NOT_ELIGIBLE_FOR_EMAIL_VERIFICATION",
+      "Pendaftaran tidak layak untuk pengesahan e-mel.",
       409
     );
   }
 
+  // Registration expiry applies to Method A's initial journey.
+  // An approved Method B case must remain eligible for account setup.
   if (
+    methodAEligible &&
     registration.expires_at &&
     new Date(registration.expires_at).getTime() <=
-          new Date(now).getTime()
+      new Date(now).getTime()
   ) {
     throw new AppError(
       "REGISTRATION_EXPIRED",
