@@ -343,13 +343,14 @@ test(
     const fixture = await createFixture();
 
     try {
-      const { result } = await issueOtp(fixture);
+      const { result, otp } = await issueOtp(fixture);
+      const wrongOtp = otp === "111111" ? "111112" : "111111";
 
       for (let attempt = 1; attempt <= 5; attempt += 1) {
         await assert.rejects(
           () => bootstrapComplete(fixture, {
             challengeId: result.challengeId,
-            otp: "111111",
+            otp: wrongOtp,
             requestId: `wrong-otp-${attempt}`
           }),
           error =>
