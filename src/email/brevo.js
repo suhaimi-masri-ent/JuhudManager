@@ -253,3 +253,83 @@ export async function sendAccountActivationEmail({
   return { accepted: true };
 }
 
+
+export async function sendSuperAdminBootstrapOtp({
+  apiKey,
+  fromEmail,
+  fromName = "JuhudManager",
+  to,
+  otp,
+  expiresInMinutes = 5
+}) {
+  if (
+    typeof apiKey !== "string" ||
+    apiKey.trim().length === 0 ||
+    typeof fromEmail !== "string" ||
+    fromEmail.trim().length === 0 ||
+    to !== "al.masri.ent@gmail.com" ||
+    typeof otp !== "string" ||
+    !/^\d{6}$/.test(otp)
+  ) {
+    throw new TypeError(
+      "Super Admin bootstrap OTP email configuration is invalid."
+    );
+  }
+
+  const response = await fetch(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      method: "POST",
+      headers: {
+        "accept": "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        sender: {
+          name: fromName,
+          email: fromEmail
+        },
+        to: [{ email: to }],
+        subject: "Kod Pengesahan Super Admin JuhudManager",
+        htmlContent: `
+          <p>Assalamualaikum,</p>
+          <p>
+            Kod pengesahan untuk proses penciptaan
+            akaun pemilik JuhudManager:
+          </p>
+          <h2>${otp}</h2>
+          <p>Kod ini sah selama ${expiresInMinutes} minit.</p>
+          <p>
+            Jangan kongsi kod ini dengan sesiapa.
+            Jika anda tidak memulakan proses ini,
+            abaikan e-mel ini.
+          </p>
+          <p>JuhudManager</p>
+        `,
+        textContent: [
+          "Assalamualaikum,",
+          "",
+          "Kod pengesahan Super Admin JuhudManager:",
+          "",
+          otp,
+          "",
+          `Kod ini sah selama ${expiresInMinutes} minit.`,
+          "Jangan kongsi kod ini dengan sesiapa.",
+          "Jika anda tidak memulakan proses ini, abaikan e-mel ini.",
+          "",
+          "JuhudManager"
+        ].join("\n")
+      }),
+      signal: AbortSignal.timeout(10000)
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      "Super Admin bootstrap OTP email delivery failed."
+    );
+  }
+
+  return { accepted: true };
+}
