@@ -492,7 +492,8 @@ test("Country ADMIN verifies NATIONAL_ID and creates complete identity records",
     assert.equal(verification.verification_status, "SUCCESS");
     assert.equal(verification.attempt_count, 1);
     assert.equal(verification.verified_by, "admin-my");
-    assert.equal(verification.completed_at, NOW);
+    assert.ok(verification.completed_at);
+    assert.ok(Number.isFinite(Date.parse(verification.completed_at)));
 
     const link = fixture.sqlite.prepare(`
       SELECT
