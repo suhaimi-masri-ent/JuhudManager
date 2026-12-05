@@ -689,3 +689,130 @@ test(
   }
 );
 
+
+test(
+  "Concurrent OTP confirmations create only one journey access token",
+  async () => {
+    const fixture = await createFixture();
+
+    try {
+      const {
+        sqlite,
+        db,
+        caseA,
+        claimId,
+        baseTime
+      } = fixture;
+
+      const otp = "482731";
+      const challengeId = "concurrent-otp-challenge";
+
+      const issuedAt = new Date(baseTime);
+      const expiresAt = new Date(
+        baseTime + 5 * 60 * 1000
+      );
+
+      const verificationNow = new Date(
+        baseTime + 60 * 1000
+      );
+
+      const otpDigest = await createOtpDigest(
+        otp,
+        IDENTITY_SECRET
+      );
+
+      sqlite.prepare(`
+        INSERT INTO registration_email_otp_challenges (
+          challenge_id,
+          case_id,
+          claim_id,
+          otp_digest,
+          issued_at,
+          expires_at,
+          resend_after,
+          attempt_count,
+          delivery_status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'SENT')
+      `).run(
+        challengeId,
+        caseA,
+        claimId,
+        otpDigest,
+        issuedAt.toISOString(),
+        expiresAt.toISOString(),
+        new Date(
+          baseTime + 60 * 1000
+        ).toISOString()
+      );
+
+      const confirm = (clientIp, requestId) =>
+        confirmRegistrationEmailOtp({
+          db,
+          caseId: caseA,
+          otp,
+          clientIp,
+          otpHmacSecret: IDENTITY_SECRET,
+          rateLimitHmacSecret: IDENTITY_SECRET,
+          journeyAccessHmacSecret: IDENTITY_SECRET,
+          requestId,
+          now: verificationNow
+        });
+
+      const results = await Promise.allSettled([
+        confirm("203.0.113.21", "concurrent-request-1"),
+        confirm("203.0.113.22", "concurrent-request-2")
+      ]);
+
+      const successful = results.filter(
+        result => result.status === "fulfilled"
+      );
+
+      const rejected = results.filter(
+        result => result.status === "rejected"
+      );
+
+      assert.equal(successful.length, 1);
+      assert.equal(rejected.length, 1);
+
+      const tokens = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM registration_journey_access_tokens
+        WHERE case_id = ?
+      `).get(caseA);
+
+      assert.equal(tokens.total, 1);
+
+      const verifications = sqlite.prepare(`
+        SELECT COUNT(*) AS total
+        FROM identity_verifications
+        WHERE claim_id = ?
+          AND verification_status = 'SUCCESS'
+      `).get(claimId);
+
+      assert.equal(verifications.total, 1);
+
+      const challenge = sqlite.prepare(`
+        SELECT
+          consumed_at,
+          consumed_request_id
+        FROM registration_email_otp_challenges
+        WHERE challenge_id = ?
+      `).get(challengeId);
+
+      assert.ok(challenge.consumed_at);
+      assert.ok(challenge.consumed_request_id);
+
+      assert.ok(
+        results.some(
+          result =>
+            result.status === "fulfilled" &&
+            result.value.journeyAccessToken
+        )
+      );
+    } finally {
+      fixture.sqlite.close();
+    }
+  }
+);
+
