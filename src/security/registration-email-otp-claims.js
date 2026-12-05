@@ -248,7 +248,8 @@ export async function getOrCreateEmailClaim({
   registration,
   fingerprints,
   now,
-  requestId = null
+  requestId = null,
+  linkPurpose = "PRIMARY_IDENTITY"
 }) {
   if (!Array.isArray(fingerprints) || fingerprints.length === 0) {
     throw new TypeError("Email identity fingerprints are required.");
@@ -440,10 +441,10 @@ export async function getOrCreateEmailClaim({
     FROM case_identity_claims
     WHERE case_id = ?
       AND claim_id = ?
-      AND link_purpose = 'PRIMARY_IDENTITY'
+      AND link_purpose = ?
       AND link_status = 'ACTIVE'
     LIMIT 1
-  `).bind(registration.case_id, claimId).first();
+  `).bind(registration.case_id, claimId, linkPurpose).first();
 
   if (!existingLink) {
     const linkId = id();
@@ -460,7 +461,7 @@ export async function getOrCreateEmailClaim({
           created_by,
           updated_by
         )
-        VALUES (?, ?, ?, ?, 'PRIMARY_IDENTITY', ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `).bind(
         linkId,
         registration.case_id,
