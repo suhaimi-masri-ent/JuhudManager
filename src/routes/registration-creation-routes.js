@@ -44,6 +44,8 @@ export function registerRegistrationCreationRoutes(router) {
         idempotencyKey,
         rateLimitHmacSecret:
           env.REGISTRATION_CREATION_RATE_LIMIT_HMAC_SECRET,
+        applicantAccessTokenHmacSecret:
+          env.APPLICANT_ACCESS_TOKEN_HMAC_SECRET,
         requestId
       });
 
