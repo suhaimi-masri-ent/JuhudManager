@@ -6,6 +6,10 @@ import {
   requestRegistrationEmailOtp,
   confirmRegistrationEmailOtp
 } from "../src/security/registration-email-otp.js";
+import {
+  deriveMethodBApplicantAccessToken,
+  digestMethodBApplicantAccessToken
+} from "../src/security/method-b-applicant-access.js";
 
 const AAT_SECRET =
   "method-b-applicant-access-secret-for-otp-tests";
@@ -132,3 +136,122 @@ test(
     );
   }
 );
+
+async function createAuthorizedDatabase() {
+  const caseId = "method-b-otp-test-case";
+
+  const token = await deriveMethodBApplicantAccessToken({
+    caseId,
+    idempotencyKey: "valid-otp-test-key",
+    secret: AAT_SECRET
+  });
+
+  const digest = await digestMethodBApplicantAccessToken({
+    token,
+    secret: AAT_SECRET
+  });
+
+  const registration = {
+    case_id: caseId,
+    individual_id: "method-b-otp-test-individual",
+    registration_status: "APPROVED",
+    registration_method: "METHOD_B",
+    workflow_stage: "APPROVED",
+    expires_at: null
+  };
+
+  const db = {
+    prepare(sql) {
+      return {
+        values: [],
+
+        bind(...values) {
+          this.values = values;
+          return this;
+        },
+
+        async first() {
+          if (sql.includes("FROM registration_cases")) {
+            return registration;
+          }
+
+          if (
+            sql.includes(
+              "FROM method_b_applicant_access_tokens"
+            )
+          ) {
+            return {
+              case_id: caseId,
+              token_digest: digest
+            };
+          }
+
+          if (
+            sql.includes(
+              "FROM registration_email_otp_challenges"
+            )
+          ) {
+            return null;
+          }
+
+          throw new Error("Unexpected authorized AAT query.");
+        }
+      };
+    },
+
+    async batch() {
+      throw new Error("AAT_ACCEPTED_RATE_LIMIT_STAGE");
+    }
+  };
+
+  return { db, token, caseId };
+}
+
+test(
+  "Valid Method B AAT passes the OTP request access check",
+  async () => {
+    const { db, token, caseId } =
+      await createAuthorizedDatabase();
+
+    await assert.rejects(
+      () => requestRegistrationEmailOtp({
+        db,
+        caseId,
+        email: "applicant@example.test",
+        clientIp: "203.0.113.10",
+        keyRing: {},
+        otpHmacSecret: AAT_SECRET,
+        rateLimitHmacSecret: AAT_SECRET,
+        applicantAccessToken: token,
+        applicantAccessTokenHmacSecret: AAT_SECRET,
+        sendEmail: async () => ({ success: true })
+      }),
+      /AAT_ACCEPTED_RATE_LIMIT_STAGE/
+    );
+  }
+);
+
+test(
+  "Valid Method B AAT passes the OTP confirmation access check",
+  async () => {
+    const { db, token, caseId } =
+      await createAuthorizedDatabase();
+
+    await assert.rejects(
+      () => confirmRegistrationEmailOtp({
+        db,
+        caseId,
+        otp: "482731",
+        clientIp: "203.0.113.10",
+        otpHmacSecret: AAT_SECRET,
+        rateLimitHmacSecret: AAT_SECRET,
+        applicantAccessToken: token,
+        applicantAccessTokenHmacSecret: AAT_SECRET
+      }),
+      error =>
+        error.code === "REGISTRATION_OTP_NOT_FOUND"
+    );
+  }
+);
+
+
