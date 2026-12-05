@@ -449,6 +449,7 @@ export async function requestSuperAdminBootstrapOtp({
 
   return {
     success: true,
+    challengeId,
     message: "Jika permintaan layak, kod pengesahan telah dihantar ke e-mel pemilik.",
     expiresInMinutes: OTP_TTL_MINUTES,
     resendAfterSeconds: OTP_RESEND_SECONDS
