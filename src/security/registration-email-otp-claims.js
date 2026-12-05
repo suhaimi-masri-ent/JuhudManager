@@ -255,6 +255,12 @@ export async function getOrCreateEmailClaim({
     throw new TypeError("Email identity fingerprints are required.");
   }
 
+  if (
+    !["PRIMARY_IDENTITY", "CONTACT"].includes(linkPurpose)
+  ) {
+    throw new TypeError("Invalid email identity link purpose.");
+  }
+
   const conditions = fingerprints.map(
     () => "(s.key_version = ? AND s.fingerprint = ?)"
   );
@@ -386,8 +392,8 @@ export async function getOrCreateEmailClaim({
         registration.individual_id,
         reservedAt,
         expiresAt,
-        "registration-email-verification",
-        "registration-email-verification"
+        SERVICE,
+        SERVICE
       )
     );
 
@@ -444,7 +450,11 @@ export async function getOrCreateEmailClaim({
       AND link_purpose = ?
       AND link_status = 'ACTIVE'
     LIMIT 1
-  `).bind(registration.case_id, claimId, linkPurpose).first();
+  `).bind(
+    registration.case_id,
+    claimId,
+    linkPurpose
+  ).first();
 
   if (!existingLink) {
     const linkId = id();
@@ -467,6 +477,7 @@ export async function getOrCreateEmailClaim({
         registration.case_id,
         claimId,
         registration.individual_id,
+        linkPurpose,
         SERVICE,
         SERVICE
       )
