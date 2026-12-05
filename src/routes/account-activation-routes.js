@@ -8,6 +8,10 @@ import {
 } from "../security/account-activation.js";
 
 import {
+  requireMethodBApplicantAccess
+} from "../security/method-b-applicant-access.js";
+
+import {
   sendAccountActivationEmail
 } from "../email/brevo.js";
 
@@ -22,10 +26,18 @@ export function registerAccountActivationRoutes(router) {
 
       if (
         Object.keys(body).some(
-          key => !["caseId", "email"].includes(key)
+          key => ![
+            "caseId",
+            "email",
+            "applicantAccessToken"
+          ].includes(key)
         ) ||
         typeof body.caseId !== "string" ||
-        typeof body.email !== "string"
+        typeof body.email !== "string" ||
+        (
+          body.applicantAccessToken !== undefined &&
+          typeof body.applicantAccessToken !== "string"
+        )
       ) {
         throw new AppError(
           "INVALID_ACCOUNT_ACTIVATION_REQUEST",
@@ -42,6 +54,22 @@ export function registerAccountActivationRoutes(router) {
           "Permintaan tidak dapat diproses buat masa ini.",
           503
         );
+      }
+
+      const registration = await env.DB.prepare(`
+        SELECT registration_method
+        FROM registration_case_profiles
+        WHERE case_id = ?
+        LIMIT 1
+      `).bind(body.caseId.trim()).first();
+
+      if (registration?.registration_method === "METHOD_B") {
+        await requireMethodBApplicantAccess({
+          db: env.DB,
+          caseId: body.caseId.trim(),
+          token: body.applicantAccessToken,
+          secret: env.APPLICANT_ACCESS_TOKEN_HMAC_SECRET
+        });
       }
 
       const result = await requestAccountActivation({
