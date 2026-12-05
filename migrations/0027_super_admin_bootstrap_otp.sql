@@ -42,10 +42,11 @@ CREATE TABLE IF NOT EXISTS super_admin_bootstrap_otp_challenges (
 CREATE UNIQUE INDEX IF NOT EXISTS
   uq_super_admin_bootstrap_otp_active
 ON super_admin_bootstrap_otp_challenges (
-  delivery_status
+  (1)
 )
 WHERE consumed_at IS NULL
-  AND invalidated_at IS NULL;
+  AND invalidated_at IS NULL
+  AND delivery_status IN ('PENDING', 'SENT');
 
 CREATE INDEX IF NOT EXISTS
   idx_super_admin_bootstrap_otp_expiry
