@@ -70,7 +70,11 @@ export async function requestRegistrationEmailOtp({
     );
   }
 
-  const registration = await loadEligibleCase(db, idCase);
+  const registration = await loadEligibleCase(
+      db,
+      idCase,
+      now
+    );
 
   const fingerprints = await createLoginEmailFingerprints(
     normalizedEmail,
