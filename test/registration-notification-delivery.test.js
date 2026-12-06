@@ -116,13 +116,23 @@ async function createFixture({
     )
   `).run();
 
-
   sqlite.prepare(`
     INSERT INTO registration_case_profiles (
-      case_id, registration_method, workflow_stage
+      case_id,
+      registration_method,
+      issuing_country_code,
+      workflow_stage
     )
-    VALUES ('case-1', ?, 'APPROVED')
-  `).run(registrationMethod);
+    VALUES (
+      'case-1',
+      ?,
+      ?,
+      'APPROVED'
+    )
+  `).run(
+    registrationMethod,
+    registrationMethod === "METHOD_B" ? "MY" : null
+  );
 
   
   sqlite.prepare(`
