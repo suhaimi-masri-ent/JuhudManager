@@ -421,17 +421,19 @@ async function assertActivationBlocked({
 
   assert.equal(tokenCount, 0);
 
-  const accountCount = sqlite.prepare(`
+
+  const accountLinkCount = sqlite.prepare(`
     SELECT COUNT(*) AS total
-    FROM user_accounts
-    WHERE user_id IN (
+    FROM individual_account_links
+    WHERE individual_id = (
       SELECT individual_id
       FROM registration_cases
       WHERE case_id = ?
     )
+      AND link_status = 'ACTIVE'
   `).get(caseId).total;
 
-  assert.equal(accountCount, 0);
+  assert.equal(accountLinkCount, 0);
 }
 
 async function activateApplicant({
@@ -585,7 +587,7 @@ test(
       `).all(created.caseId).map(row => row.event_type);
 
       assert.ok(history.includes("REGISTRATION_CREATED"));
-      assert.ok(history.includes("EMAIL_VERIFIED"));
+      assert.ok(history.includes("METHOD_A_EMAIL_VERIFIED"));
       assert.ok(history.includes("ACCOUNT_ACTIVATED"));
     } finally {
       fixture.sqlite.close();
