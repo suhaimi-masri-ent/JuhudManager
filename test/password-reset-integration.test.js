@@ -18,6 +18,11 @@ import {
   verifyPassword
 } from "../src/security/password-hasher.js";
 
+import {
+  generateResetToken,
+  digestResetToken
+} from "../src/security/reset-token.js";
+
 const NOW = new Date().toISOString();
 
 const IDENTITY_SECRET =
@@ -432,6 +437,7 @@ async function runPasswordResetScenario({
     assert.equal(bootstrap.bootstrap_status, "COMPLETED");
     assert.equal(bootstrap.bootstrap_user_id, userId);
   }
+    return rawToken;
 }
 
 test("Normal user can reset password and old sessions are revoked", async () => {
@@ -502,6 +508,136 @@ test("Activated Super Admin can reset password without losing role", async () =>
       email: "al.masri.ent@gmail.com",
       expectedRole: "SUPER_ADMIN"
     });
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+
+test("Password reset rejects an incorrect token", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "wrong-token-user",
+      individualId: "wrong-token-individual",
+      email: "wrong-token@example.com"
+    });
+
+    const result = await confirmPasswordReset({
+      db: fixture.db,
+      token: generateResetToken(),
+      newPassword: "AnotherStrongPassword-2026!",
+      tokenHmacSecret: RESET_SECRET,
+      requestId: "wrong-token-confirm"
+    });
+
+    assert.equal(result.success, false);
+
+    const credential = fixture.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = ?
+    `).get("wrong-token-user");
+
+    assert.equal(credential.credential_version, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Password reset rejects an expired token", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "expired-token-user",
+      individualId: "expired-token-individual",
+      email: "expired-token@example.com"
+    });
+
+    const rawToken = generateResetToken();
+    const digest = await digestResetToken(
+      rawToken,
+      RESET_SECRET
+    );
+
+    fixture.sqlite.prepare(`
+      INSERT INTO password_reset_tokens (
+        reset_token_id,
+        user_id,
+        token_digest,
+        credential_version,
+        issued_at,
+        expires_at,
+        created_by,
+        delivery_status
+      )
+      VALUES (?, ?, ?, 1, ?, ?, ?, 'SENT')
+    `).run(
+      "expired-reset-token",
+      "expired-token-user",
+      digest,
+      "2020-01-01T00:00:00.000Z",
+      "2020-01-01T00:15:00.000Z",
+      "integration-test"
+    );
+
+    const result = await confirmPasswordReset({
+      db: fixture.db,
+      token: rawToken,
+      newPassword: "AnotherStrongPassword-2026!",
+      tokenHmacSecret: RESET_SECRET,
+      requestId: "expired-token-confirm"
+    });
+
+    assert.equal(result.success, false);
+
+    const credential = fixture.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = ?
+    `).get("expired-token-user");
+
+    assert.equal(credential.credential_version, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Password reset token cannot be reused", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "reuse-token-user",
+      individualId: "reuse-token-individual",
+      email: "reuse-token@example.com"
+    });
+
+    const rawToken = await runPasswordResetScenario({
+      fixture,
+      userId: "reuse-token-user",
+      email: "reuse-token@example.com"
+    });
+
+    const secondAttempt = await confirmPasswordReset({
+      db: fixture.db,
+      token: rawToken,
+      newPassword: "ThirdStrongPassword-2026!",
+      tokenHmacSecret: RESET_SECRET,
+      requestId: "reuse-token-confirm"
+    });
+
+    assert.equal(secondAttempt.success, false);
+
+    const credential = fixture.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = ?
+    `).get("reuse-token-user");
+
+    assert.equal(credential.credential_version, 2);
   } finally {
     fixture.sqlite.close();
   }
