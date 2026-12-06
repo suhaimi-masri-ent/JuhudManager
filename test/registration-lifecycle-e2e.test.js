@@ -54,13 +54,20 @@ const KEY_RING = {
 };
 
 const migrations = [
+  "0001_core_foundation.sql",
   "0002_core_entities.sql",
   "0003_registration_cases.sql",
   "0004_identity_registry.sql",
   "0005_case_identity_links.sql",
+  "0006_assistance_and_appeals.sql",
   "0007_account_linking.sql",
   "0008_audit_and_idempotency.sql",
   "0009_user_authentication.sql",
+  "0010_password_reset_recovery.sql",
+  "0011_password_reset_api_recovery.sql",
+  "0012_password_reset_rate_limits.sql",
+  "0013_password_reset_confirmation_rate_limits.sql",
+  "0014_login_rate_limits.sql",
   "0015_registration_lifecycle_foundation.sql",
   "0016_admin_role_assignments.sql",
   "0017_case_event_super_admin_actor.sql",
@@ -69,8 +76,11 @@ const migrations = [
   "0020_account_activation.sql",
   "0021_registration_journey_access.sql",
   "0022_registration_creation_rate_limits.sql",
+  "0023_registration_email_contacts.sql",
+  "0024_registration_notification_delivery.sql",
   "0025_method_b_contact_email_activation.sql",
-  "0026_method_b_applicant_access_tokens.sql"
+  "0026_method_b_applicant_access_tokens.sql",
+  "0027_super_admin_bootstrap_otp.sql"
 ].map(name =>
   readFileSync(
     new URL(`../migrations/${name}`, import.meta.url),
