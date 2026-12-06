@@ -562,6 +562,7 @@ test("Password reset rejects an expired token", async () => {
       RESET_SECRET
     );
 
+
     fixture.sqlite.prepare(`
       INSERT INTO password_reset_tokens (
         reset_token_id,
@@ -573,7 +574,7 @@ test("Password reset rejects an expired token", async () => {
         created_by,
         delivery_status
       )
-      VALUES (?, ?, ?, 1, ?, ?, ?, 'SENT')
+      VALUES (?, ?, ?, 1, ?, ?, ?, 'PENDING')
     `).run(
       "expired-reset-token",
       "expired-token-user",
@@ -582,6 +583,13 @@ test("Password reset rejects an expired token", async () => {
       "2020-01-01T00:15:00.000Z",
       "integration-test"
     );
+
+    fixture.sqlite.prepare(`
+      UPDATE password_reset_tokens
+      SET delivery_status = 'SENT'
+      WHERE reset_token_id = ?
+    `).run("expired-reset-token");
+
 
     const result = await confirmPasswordReset({
       db: fixture.db,
