@@ -83,9 +83,11 @@ class SQLiteD1 {
   }
 }
 
+
 async function createFixture({
   verified = true,
-  notificationType = "REGISTRATION_APPROVED"
+  notificationType = "REGISTRATION_APPROVED",
+  registrationMethod = "METHOD_A"
 } = {}) {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON");
@@ -114,13 +116,15 @@ async function createFixture({
     )
   `).run();
 
+
   sqlite.prepare(`
     INSERT INTO registration_case_profiles (
       case_id, registration_method, workflow_stage
     )
-    VALUES ('case-1', 'METHOD_A', 'APPROVED')
-  `).run();
+    VALUES ('case-1', ?, 'APPROVED')
+  `).run(registrationMethod);
 
+  
   sqlite.prepare(`
     INSERT INTO case_reviews (
       review_id, case_id, review_round, review_outcome,
@@ -149,6 +153,12 @@ async function createFixture({
     verified ? NOW : null
   );
 
+
+  const linkPurpose =
+    registrationMethod === "METHOD_B"
+      ? "CONTACT"
+      : "PRIMARY_IDENTITY";
+
   sqlite.prepare(`
     INSERT INTO case_identity_claims (
       link_id, case_id, claim_id, individual_id,
@@ -156,10 +166,11 @@ async function createFixture({
     )
     VALUES (
       'link-1', 'case-1', 'claim-1', 'individual-1',
-      'PRIMARY_IDENTITY', 'ACTIVE', 'test', 'test'
+      ?, 'ACTIVE', 'test', 'test'
     )
-  `).run();
+  `).run(linkPurpose);
 
+  
   if (verified) {
     sqlite.prepare(`
       INSERT INTO identity_verifications (
@@ -263,6 +274,32 @@ test("Verified EMAIL_OTP recipient receives registration decision", async () => 
     fixture.sqlite.close();
   }
 });
+
+
+test("Verified Method B CONTACT email receives registration decision", async () => {
+  const fixture = await createFixture({
+    registrationMethod: "METHOD_B"
+  });
+  const delivered = [];
+
+  try {
+    const result = await processRegistrationNotificationBatch({
+      db: fixture.db,
+      encryptionKey: KEY,
+      now: NOW,
+      sendEmail: async message => delivered.push(message)
+    });
+
+    assert.equal(result.claimed, 1);
+    assert.equal(result.sent, 1);
+    assert.equal(result.cancelled, 0);
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].to, "applicant@example.com");
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
 
 test("Unverified email identity is never sent a decision email", async () => {
   const fixture = await createFixture({ verified: false });
