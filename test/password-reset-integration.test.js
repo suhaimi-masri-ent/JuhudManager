@@ -644,3 +644,156 @@ test("Password reset token cannot be reused", async () => {
 });
 
 
+test("Email delivery failure revokes the password reset token", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "email-failure-user",
+      individualId: "email-failure-individual",
+      email: "email-failure@example.com"
+    });
+
+    let attemptedEmail = null;
+
+    const result = await requestPasswordReset({
+      db: fixture.db,
+      email: "email-failure@example.com",
+      clientIp: "203.0.113.20",
+      keyRing: KEY_RING,
+      tokenHmacSecret: RESET_SECRET,
+      rateLimitHmacSecret: RATE_SECRET,
+      baseUrl: "https://core.test/reset-password",
+      requestId: "email-failure-request",
+      now: new Date(),
+      sendEmail: async message => {
+        attemptedEmail = message;
+        throw new Error("Simulated email delivery failure");
+      }
+    });
+
+    assert.ok(result.message);
+    assert.ok(attemptedEmail);
+
+    const rawToken = new URL(
+      attemptedEmail.resetUrl
+    ).searchParams.get("token");
+
+    const tokenRecord = fixture.sqlite.prepare(`
+      SELECT
+        delivery_status,
+        revoked_at,
+        revocation_reason
+      FROM password_reset_tokens
+      WHERE user_id = ?
+    `).get("email-failure-user");
+
+    assert.equal(tokenRecord.delivery_status, "FAILED");
+    assert.ok(tokenRecord.revoked_at);
+    assert.equal(
+      tokenRecord.revocation_reason,
+      "EMAIL_DELIVERY_FAILED"
+    );
+
+    const revokedEvent = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM password_recovery_events
+      WHERE user_id = ?
+        AND event_type = 'RESET_TOKEN_REVOKED'
+        AND reason = 'EMAIL_DELIVERY_FAILED'
+    `).get("email-failure-user");
+
+    assert.equal(revokedEvent.total, 1);
+
+    const confirmation = await confirmPasswordReset({
+      db: fixture.db,
+      token: rawToken,
+      newPassword: "AnotherStrongPassword-2026!",
+      tokenHmacSecret: RESET_SECRET,
+      requestId: "email-failure-confirm"
+    });
+
+    assert.equal(confirmation.success, false);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+test("Concurrent password reset confirmations allow only one success", async () => {
+  const fixture = await createFixture();
+
+  try {
+    await addAccount(fixture, {
+      userId: "concurrent-reset-user",
+      individualId: "concurrent-reset-individual",
+      email: "concurrent-reset@example.com"
+    });
+
+    let deliveredEmail = null;
+
+    await requestPasswordReset({
+      db: fixture.db,
+      email: "concurrent-reset@example.com",
+      clientIp: "203.0.113.21",
+      keyRing: KEY_RING,
+      tokenHmacSecret: RESET_SECRET,
+      rateLimitHmacSecret: RATE_SECRET,
+      baseUrl: "https://core.test/reset-password",
+      requestId: "concurrent-reset-request",
+      now: new Date(),
+      sendEmail: async message => {
+        deliveredEmail = message;
+      }
+    });
+
+    assert.ok(deliveredEmail);
+
+    const rawToken = new URL(
+      deliveredEmail.resetUrl
+    ).searchParams.get("token");
+
+    const results = await Promise.all([
+      confirmPasswordReset({
+        db: fixture.db,
+        token: rawToken,
+        newPassword: "FirstStrongPassword-2026!",
+        tokenHmacSecret: RESET_SECRET,
+        requestId: "concurrent-confirm-one"
+      }),
+      confirmPasswordReset({
+        db: fixture.db,
+        token: rawToken,
+        newPassword: "SecondStrongPassword-2026!",
+        tokenHmacSecret: RESET_SECRET,
+        requestId: "concurrent-confirm-two"
+      })
+    ]);
+
+    const successes = results.filter(
+      result => result.success === true
+    );
+
+    assert.equal(successes.length, 1);
+
+    const credential = fixture.sqlite.prepare(`
+      SELECT credential_version
+      FROM user_credentials
+      WHERE user_id = ?
+    `).get("concurrent-reset-user");
+
+    assert.equal(credential.credential_version, 2);
+
+    const completed = fixture.sqlite.prepare(`
+      SELECT COUNT(*) AS total
+      FROM password_recovery_events
+      WHERE user_id = ?
+        AND event_type = 'PASSWORD_RESET_COMPLETED'
+    `).get("concurrent-reset-user");
+
+    assert.equal(completed.total, 1);
+  } finally {
+    fixture.sqlite.close();
+  }
+});
+
+
