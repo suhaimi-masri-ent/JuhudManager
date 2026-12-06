@@ -3,8 +3,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-
-import worker from "../src/index.js";
 import {
   createLoginEmailFingerprints
 } from "../src/security/identity-fingerprint.js";
