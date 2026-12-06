@@ -251,6 +251,7 @@ async function claimNextNotification(db, now) {
   };
 }
 
+
 async function loadVerifiedRecipient(db, notificationId) {
   return db.prepare(`
     SELECT
@@ -270,6 +271,8 @@ async function loadVerifiedRecipient(db, notificationId) {
     FROM registration_notification_outbox n
     JOIN case_reviews r
       ON r.review_id = n.review_id
+    JOIN registration_case_profiles p
+      ON p.case_id = n.case_id
     JOIN registration_email_contacts ec
       ON ec.case_id = n.case_id
     JOIN identity_claims ic
@@ -284,8 +287,18 @@ async function loadVerifiedRecipient(db, notificationId) {
       AND ic.identity_type = 'LOGIN_EMAIL'
       AND ic.issuer_scope = 'GLOBAL'
       AND ic.claim_status = 'VERIFIED'
-      AND l.link_purpose = 'PRIMARY_IDENTITY'
       AND l.link_status = 'ACTIVE'
+      AND (
+        (
+          p.registration_method = 'METHOD_A'
+          AND l.link_purpose = 'PRIMARY_IDENTITY'
+        )
+        OR
+        (
+          p.registration_method = 'METHOD_B'
+          AND l.link_purpose = 'CONTACT'
+        )
+      )
       AND ec.purged_at IS NULL
       AND ec.nonce IS NOT NULL
       AND ec.ciphertext IS NOT NULL
@@ -311,6 +324,7 @@ async function loadVerifiedRecipient(db, notificationId) {
     LIMIT 1
   `).bind(notificationId).first();
 }
+
 
 async function finishNotification({
   db,
