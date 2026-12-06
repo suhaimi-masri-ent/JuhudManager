@@ -437,7 +437,7 @@ async function runPasswordResetScenario({
     assert.equal(bootstrap.bootstrap_status, "COMPLETED");
     assert.equal(bootstrap.bootstrap_user_id, userId);
   }
-    return rawToken;
+  return rawToken;
 }
 
 test("Normal user can reset password and old sessions are revoked", async () => {
